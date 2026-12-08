@@ -272,10 +272,7 @@ local function givePet(player, petTemplate)
 	end
 	local id = newId(data)
 	data.Pets[id] = { Name = petTemplate.Name, Rarity = petTemplate.Rarity, Power = petTemplate.Power }
-	if #data.Equipped < Config.MaxEquippedPets then
-		table.insert(data.Equipped, id)
-		refreshPetVisuals(player)
-	end
+	-- NICHT automatisch ausruesten: das macht der Spieler selbst im Pets-Menue
 	return data.Pets[id]
 end
 
@@ -290,9 +287,8 @@ local function giveSword(player, swordName)
 	end
 	local id = newId(data)
 	data.Swords[id] = { Name = swordName }
-	-- automatisch ausruesten, wenn es besser ist
-	local new = Config.GetSword(swordName)
-	if new.Damage > getSwordDamage(player) then
+	-- NICHT automatisch ausruesten (ausser man hat gar kein Schwert in der Hand)
+	if not data.EquippedSword or not data.Swords[data.EquippedSword] then
 		data.EquippedSword = id
 		attachSword(player)
 	end
@@ -377,11 +373,14 @@ local function weldTo(base, part)
 	w.Parent = part
 end
 
+-- Schilder ueber Objekten. Groesse in "Studs" (nicht Pixel), damit sie
+-- in der Ferne kleiner werden und nicht mehr uebereinander stehen.
 local function makeBillboard(parent, text, color, offsetY, sizeX, sizeY)
 	local bb = Instance.new("BillboardGui")
-	bb.Size = UDim2.new(0, sizeX or 200, 0, sizeY or 50)
+	bb.Size = UDim2.new((sizeX or 200) / 25, 0, (sizeY or 50) / 25, 0)
 	bb.StudsOffset = Vector3.new(0, offsetY or 3, 0)
 	bb.MaxDistance = 150
+	bb.LightInfluence = 0
 	bb.Parent = parent
 	local label = Instance.new("TextLabel")
 	label.Name = "Label"
@@ -396,6 +395,9 @@ local function makeBillboard(parent, text, color, offsetY, sizeX, sizeY)
 	return bb
 end
 
+local LobbyCenter = Config.LobbyPosition
+local LobbySpawn = LobbyCenter + Vector3.new(0, 0, 30)
+
 local function zoneAt(position)
 	for name, center in pairs(ZoneCenters) do
 		local d = position - center
@@ -406,30 +408,322 @@ local function zoneAt(position)
 	return nil
 end
 
+-- Ankunftspunkt in einer Welt (am Rand, neben dem Portal zurueck zur Lobby)
 local function spawnPoint(zoneName)
-	return ZoneCenters[zoneName] + Vector3.new(0, 0, 20)
+	return ZoneCenters[zoneName] + Vector3.new(0, 0, Config.ZoneSize / 2 - 40)
 end
 
-local function buildDecor(parent, pos, zone)
-	if zone.Name == "Wueste" then
-		makePart({ Size = Vector3.new(2, 10, 2), Position = pos + Vector3.new(0, 5, 0), Color = zone.Decor, Material = Enum.Material.Grass, Parent = parent })
-		makePart({ Size = Vector3.new(4, 1.5, 1.5), Position = pos + Vector3.new(1.5, 6, 0), Color = zone.Decor, Material = Enum.Material.Grass, Parent = parent })
-		makePart({ Size = Vector3.new(1.5, 3, 1.5), Position = pos + Vector3.new(3, 7.5, 0), Color = zone.Decor, Material = Enum.Material.Grass, Parent = parent })
-	elseif zone.Name == "Vulkan" then
-		makePart({ Size = Vector3.new(4, 12, 4), Position = pos + Vector3.new(0, 6, 0), Color = Color3.fromRGB(40, 30, 30), Material = Enum.Material.Basalt, Parent = parent })
-		makePart({ Size = Vector3.new(4.2, 1, 4.2), Position = pos + Vector3.new(0, 12, 0), Color = zone.Decor, Material = Enum.Material.Neon, Parent = parent })
-	else
-		makePart({ Size = Vector3.new(2, 10, 2), Position = pos + Vector3.new(0, 5, 0), Color = Color3.fromRGB(110, 75, 40), Material = Enum.Material.Wood, Parent = parent })
-		makePart({ Shape = Enum.PartType.Ball, Size = Vector3.new(9, 9, 9), Position = pos + Vector3.new(0, 12, 0), Color = zone.Decor, Material = Enum.Material.Grass, Parent = parent })
+-- ============================================================
+--  EIGENE MODELLE AUS DER TOOLBOX (ServerStorage > Modelle)
+-- ============================================================
+local ServerStorage = game:GetService("ServerStorage")
+
+local function getModelFolder(...)
+	local folder = ServerStorage:FindFirstChild(Config.ModelFolderName)
+	for _, name in ipairs({ ... }) do
+		if not folder then
+			return nil
+		end
+		folder = folder:FindFirstChild(name)
+	end
+	return folder
+end
+
+-- Ordner anlegen, damit man weiss, wo die Modelle hin muessen
+do
+	local root = ServerStorage:FindFirstChild(Config.ModelFolderName)
+	if not root then
+		root = Instance.new("Folder")
+		root.Name = Config.ModelFolderName
+		root.Parent = ServerStorage
+	end
+	local function ensure(parent, name)
+		local f = parent:FindFirstChild(name)
+		if not f then
+			f = Instance.new("Folder")
+			f.Name = name
+			f.Parent = parent
+		end
+		return f
+	end
+	local deko = ensure(root, "Deko")
+	for _, zone in ipairs(Config.Zones) do
+		ensure(deko, zone.Name)
+	end
+	ensure(deko, "Lobby")
+	ensure(root, "Monster")
+	ensure(root, "Pets")
+	ensure(root, "Schwerter")
+end
+
+-- Sicherheit: Toolbox-Modelle koennen versteckte Skripte haben -> alle loeschen
+local function sanitize(inst)
+	for _, d in ipairs(inst:GetDescendants()) do
+		if d:IsA("LuaSourceContainer") then
+			d:Destroy()
+		end
 	end
 end
 
+-- Kopie eines Toolbox-Modells als Model zurueckgeben (Tools werden umgepackt)
+local function cloneAsModel(template)
+	local clone = template:Clone()
+	sanitize(clone)
+	if clone:IsA("Model") then
+		return clone
+	end
+	local model = Instance.new("Model")
+	model.Name = template.Name
+	if clone:IsA("BasePart") then
+		clone.Parent = model
+	else
+		for _, child in ipairs(clone:GetChildren()) do
+			child.Parent = model
+		end
+		clone:Destroy()
+	end
+	return model
+end
+
+local function scaleModelTo(model, targetSize)
+	local _, size = model:GetBoundingBox()
+	local maxDim = math.max(size.X, size.Y, size.Z)
+	if maxDim > 0 then
+		pcall(function()
+			model:ScaleTo(model:GetScale() * targetSize / maxDim)
+		end)
+	end
+end
+
+-- Modell an ein (unsichtbares) Haupt-Teil anschweissen
+local function attachVisual(main, template, targetSize)
+	local model = cloneAsModel(template)
+	scaleModelTo(model, targetSize)
+	local cf = model:GetBoundingBox()
+	model:PivotTo(main.CFrame * cf:ToObjectSpace(model:GetPivot()))
+	for _, d in ipairs(model:GetDescendants()) do
+		if d:IsA("BasePart") then
+			d.Anchored = false
+			d.CanCollide = false
+			d.CanTouch = false
+			d.Massless = true
+			local w = Instance.new("WeldConstraint")
+			w.Part0 = main
+			w.Part1 = d
+			w.Parent = d
+		elseif d:IsA("Humanoid") then
+			d.DisplayDistanceType = Enum.HumanoidDisplayDistanceType.None
+			d.PlatformStand = true
+			d.RequiresNeck = false
+			d.BreakJointsOnDeath = false
+		end
+	end
+	model.Name = "Visual"
+	model.Parent = main.Parent
+	return model
+end
+
+-- Deko-Modell auf den Boden stellen
+local function placeOnGround(template, position, scale)
+	local model = cloneAsModel(template)
+	if scale and scale ~= 1 then
+		pcall(function()
+			model:ScaleTo(model:GetScale() * scale)
+		end)
+	end
+	model:PivotTo(CFrame.new(position) * CFrame.Angles(0, math.rad(math.random(0, 360)), 0))
+	local cf, size = model:GetBoundingBox()
+	local bottom = cf.Position.Y - size.Y / 2
+	model:PivotTo(model:GetPivot() + Vector3.new(0, position.Y - bottom, 0))
+	for _, d in ipairs(model:GetDescendants()) do
+		if d:IsA("BasePart") then
+			d.Anchored = true
+		end
+	end
+	return model
+end
+
+-- ============================================================
+--  DEKO AUS BLOECKEN (falls keine eigenen Modelle da sind)
+-- ============================================================
+local function cylinder(parent, size, cframe, color, material)
+	-- Roblox-Zylinder liegen auf der Seite -> aufrichten
+	return makePart({
+		Shape = Enum.PartType.Cylinder,
+		Size = Vector3.new(size.Y, size.X, size.Z),
+		CFrame = cframe * CFrame.Angles(0, 0, math.rad(90)),
+		Color = color,
+		Material = material or Enum.Material.SmoothPlastic,
+		Parent = parent,
+	})
+end
+
+local function ball(parent, size, position, color, material)
+	return makePart({ Shape = Enum.PartType.Ball, Size = Vector3.new(size, size, size), Position = position, Color = color, Material = material or Enum.Material.Grass, Parent = parent })
+end
+
+local function buildDecor(parent, pos, zone, rng)
+	local folder = getModelFolder("Deko", zone.Name)
+	local list = folder and folder:GetChildren() or {}
+	if #list > 0 then
+		local m = placeOnGround(list[rng:NextInteger(1, #list)], pos, rng:NextNumber(0.8, 1.3))
+		m.Parent = parent
+		return
+	end
+
+	local model = Instance.new("Model")
+	model.Name = "Deko"
+	model.Parent = parent
+	if zone.Name == "Wald" then
+		-- Laubbaum: runder Stamm + mehrere Blaetter-Kugeln in verschiedenen Gruentoenen
+		local h = rng:NextNumber(10, 16)
+		cylinder(model, Vector3.new(2.2, h, 2.2), CFrame.new(pos + Vector3.new(0, h / 2, 0)), Color3.fromRGB(105, 70, 40), Enum.Material.Wood)
+		for i = 1, 5 do
+			local s = rng:NextNumber(6, 9)
+			local off = Vector3.new(rng:NextNumber(-3, 3), h + rng:NextNumber(-1, 3), rng:NextNumber(-3, 3))
+			local g = rng:NextInteger(100, 160)
+			ball(model, s, pos + off, Color3.fromRGB(40, g, 45))
+		end
+	elseif zone.Name == "Eis" then
+		-- Tannenbaum mit Schnee: Stufen, die nach oben kleiner werden
+		local h = rng:NextNumber(14, 20)
+		cylinder(model, Vector3.new(1.6, h * 0.4, 1.6), CFrame.new(pos + Vector3.new(0, h * 0.2, 0)), Color3.fromRGB(90, 60, 40), Enum.Material.Wood)
+		for i = 0, 3 do
+			local r = 9 - i * 2
+			local y = h * 0.3 + i * (h * 0.17)
+			cylinder(model, Vector3.new(r, 2.2, r), CFrame.new(pos + Vector3.new(0, y, 0)), Color3.fromRGB(40, 100, 70), Enum.Material.Grass)
+			cylinder(model, Vector3.new(r * 0.85, 0.5, r * 0.85), CFrame.new(pos + Vector3.new(0, y + 1.3, 0)), Color3.fromRGB(245, 250, 255), Enum.Material.Snow)
+		end
+	elseif zone.Name == "Wueste" then
+		if rng:NextNumber() < 0.6 then
+			-- Kaktus mit runden Armen
+			local h = rng:NextNumber(8, 13)
+			local green = Color3.fromRGB(70, 150, 70)
+			cylinder(model, Vector3.new(2.4, h, 2.4), CFrame.new(pos + Vector3.new(0, h / 2, 0)), green, Enum.Material.Grass)
+			ball(model, 2.4, pos + Vector3.new(0, h, 0), green)
+			cylinder(model, Vector3.new(1.6, 3.5, 1.6), CFrame.new(pos + Vector3.new(2.2, h * 0.6, 0)), green, Enum.Material.Grass)
+			makePart({ Size = Vector3.new(2.2, 1.4, 1.4), Position = pos + Vector3.new(1.2, h * 0.6 - 1.4, 0), Color = green, Material = Enum.Material.Grass, Parent = model })
+			ball(model, 1.6, pos + Vector3.new(2.2, h * 0.6 + 1.8, 0), green)
+		else
+			-- Sandstein-Felsen
+			for _ = 1, 3 do
+				local s = rng:NextNumber(4, 8)
+				local p = ball(model, s, pos + Vector3.new(rng:NextNumber(-3, 3), s * 0.3, rng:NextNumber(-3, 3)), Color3.fromRGB(200, 160, 100), Enum.Material.Sandstone)
+				p.Size = Vector3.new(s * 1.3, s * 0.8, s)
+			end
+		end
+	else
+		-- Vulkan: dunkle Felsen mit leuchtender Lava
+		if rng:NextNumber() < 0.5 then
+			for _ = 1, 3 do
+				local s = rng:NextNumber(5, 10)
+				local p = ball(model, s, pos + Vector3.new(rng:NextNumber(-4, 4), s * 0.35, rng:NextNumber(-4, 4)), Color3.fromRGB(45, 35, 35), Enum.Material.Basalt)
+				p.Size = Vector3.new(s * 1.2, s * 0.9, s)
+			end
+			ball(model, 2, pos + Vector3.new(0, 1, 0), Color3.fromRGB(255, 120, 20), Enum.Material.Neon)
+		else
+			cylinder(model, Vector3.new(rng:NextNumber(8, 14), 0.3, rng:NextNumber(8, 14)), CFrame.new(pos + Vector3.new(0, 0.1, 0)), Color3.fromRGB(255, 90, 20), Enum.Material.Neon)
+		end
+	end
+	for _, d in ipairs(model:GetDescendants()) do
+		if d:IsA("BasePart") then
+			d.CanQuery = false
+		end
+	end
+end
+
+-- ============================================================
+--  PORTALE
+-- ============================================================
+local tryEnterZone -- wird weiter unten definiert (braucht Spielerdaten)
+local touchCooldown = {}
+
+local function buildPortal(parent, cframe, color, title, onTouch)
+	local model = Instance.new("Model")
+	model.Name = "Portal_" .. title
+	model.Parent = parent
+	local stone = Color3.fromRGB(70, 70, 90)
+	makePart({ Size = Vector3.new(3, 18, 3), CFrame = cframe * CFrame.new(-8, 9, 0), Color = stone, Material = Enum.Material.Slate, Parent = model })
+	makePart({ Size = Vector3.new(3, 18, 3), CFrame = cframe * CFrame.new(8, 9, 0), Color = stone, Material = Enum.Material.Slate, Parent = model })
+	makePart({ Size = Vector3.new(20, 3, 3.4), CFrame = cframe * CFrame.new(0, 19, 0), Color = stone, Material = Enum.Material.Slate, Parent = model })
+	makePart({ Size = Vector3.new(14, 1, 6), CFrame = cframe * CFrame.new(0, 0.5, 0), Color = stone, Material = Enum.Material.Slate, Parent = model })
+	-- runder, leuchtender Wirbel
+	local swirl = makePart({
+		Name = "Swirl",
+		Shape = Enum.PartType.Cylinder,
+		Size = Vector3.new(0.6, 13, 13),
+		CFrame = cframe * CFrame.new(0, 9.5, 0) * CFrame.Angles(0, math.rad(90), 0),
+		Color = color,
+		Material = Enum.Material.Neon,
+		Transparency = 0.35,
+		CanCollide = false,
+		Parent = model,
+	})
+	local light = Instance.new("PointLight")
+	light.Color = color
+	light.Range = 22
+	light.Brightness = 2
+	light.Parent = swirl
+	local particles = Instance.new("ParticleEmitter")
+	particles.Texture = "rbxasset://textures/particles/sparkles_main.dds"
+	particles.Color = ColorSequence.new(color)
+	particles.LightEmission = 1
+	particles.Rate = 25
+	particles.Lifetime = NumberRange.new(1, 1.5)
+	particles.Speed = NumberRange.new(1, 3)
+	particles.Size = NumberSequence.new(0.6, 0)
+	particles.Parent = swirl
+
+	local signPart = makePart({ Size = Vector3.new(1, 1, 1), CFrame = cframe * CFrame.new(0, 24, 0), Transparency = 1, CanCollide = false, CanQuery = false, Parent = model })
+	local bb = Instance.new("BillboardGui")
+	bb.Size = UDim2.new(14, 0, 4, 0)
+	bb.MaxDistance = 200
+	bb.Parent = signPart
+	local label = Instance.new("TextLabel")
+	label.Size = UDim2.new(1, 0, 1, 0)
+	label.BackgroundTransparency = 1
+	label.Text = title
+	label.TextColor3 = Color3.new(1, 1, 1)
+	label.TextStrokeTransparency = 0
+	label.Font = Enum.Font.FredokaOne
+	label.TextScaled = true
+	label.Parent = bb
+
+	swirl.Touched:Connect(function(hit)
+		local player = Players:GetPlayerFromCharacter(hit.Parent)
+		if not player then
+			return
+		end
+		local now = os.clock()
+		if touchCooldown[player] and now - touchCooldown[player] < 1.5 then
+			return
+		end
+		touchCooldown[player] = now
+		onTouch(player)
+	end)
+
+	-- Wirbel dreht sich langsam (sieht magisch aus)
+	task.spawn(function()
+		local base = swirl.CFrame
+		local t = 0
+		while swirl.Parent do
+			t = t + task.wait(0.05)
+			swirl.CFrame = base * CFrame.Angles(t * 0.8, 0, 0)
+			swirl.Transparency = 0.3 + math.sin(t * 2) * 0.1
+		end
+	end)
+	return model
+end
+
+-- ============================================================
+--  EIER-STAENDE
+-- ============================================================
 local EggPrompts = {}
 
-local function buildEggStand(parent, center, zone)
+local function buildEggStand(parent, standPos, zone)
 	local egg = Config.Eggs[zone.Egg]
-	local standPos = center + Vector3.new(-18, 0, 10)
-	makePart({ Name = "EggStand", Size = Vector3.new(12, 2, 12), Position = standPos + Vector3.new(0, 1, 0), Color = Color3.fromRGB(80, 60, 120), Parent = parent })
+	cylinder(parent, Vector3.new(12, 2, 12), CFrame.new(standPos + Vector3.new(0, 1, 0)), Color3.fromRGB(80, 60, 120), Enum.Material.SmoothPlastic)
+	cylinder(parent, Vector3.new(12.6, 0.4, 12.6), CFrame.new(standPos + Vector3.new(0, 2.1, 0)), Color3.fromRGB(255, 210, 60), Enum.Material.Neon)
 	local eggPart = makePart({
 		Name = zone.Egg,
 		Shape = Enum.PartType.Ball,
@@ -442,12 +736,12 @@ local function buildEggStand(parent, center, zone)
 	mesh.MeshType = Enum.MeshType.Sphere
 	mesh.Scale = Vector3.new(1, 1.3, 1)
 	mesh.Parent = eggPart
-	makeBillboard(eggPart, zone.Egg .. "\n" .. Config.FormatNumber(egg.Price) .. " Kristalle", Color3.new(1, 1, 1), 6, 220)
+	makeBillboard(eggPart, zone.Egg .. "\n" .. Config.FormatNumber(egg.Price) .. " Kristalle", Color3.new(1, 1, 1), 6.5, 220, 60)
 
 	local prompt = Instance.new("ProximityPrompt")
-	prompt.ActionText = "Ei kaufen"
+	prompt.ActionText = "Ei oeffnen"
 	prompt.ObjectText = zone.Egg .. " (" .. Config.FormatNumber(egg.Price) .. ")"
-	prompt.HoldDuration = 0
+	prompt.HoldDuration = Config.EggHoldTime
 	prompt.MaxActivationDistance = 14
 	prompt.RequiresLineOfSight = false
 	prompt.Parent = eggPart
@@ -463,6 +757,9 @@ local function buildEggStand(parent, center, zone)
 	end)
 end
 
+-- ============================================================
+--  WELTEN
+-- ============================================================
 local function buildZone(zone, index)
 	local center = Vector3.new((index - 1) * Config.ZoneSpacing, 0, 0)
 	ZoneCenters[zone.Name] = center
@@ -482,7 +779,7 @@ local function buildZone(zone, index)
 	end
 	makePart({ Name = "Ground", Size = Vector3.new(size, 4, size), Position = center - Vector3.new(0, 2, 0), Color = zone.Ground, Material = mat, Parent = folder })
 
-	local h = 60
+	local h = 80
 	local walls = {
 		{ Vector3.new(size, h, 2), Vector3.new(0, h / 2, size / 2) },
 		{ Vector3.new(size, h, 2), Vector3.new(0, h / 2, -size / 2) },
@@ -491,54 +788,155 @@ local function buildZone(zone, index)
 	}
 	for _, w in ipairs(walls) do
 		makePart({ Name = "Wall", Size = w[1], Position = center + w[2], Transparency = 1, CanQuery = false, Parent = folder })
-		makePart({ Name = "Border", Size = Vector3.new(w[1].X, 2, w[1].Z), Position = center + Vector3.new(w[2].X, 1, w[2].Z), Color = zone.Decor, Material = Enum.Material.Neon, Parent = folder })
+		makePart({ Name = "Border", Size = Vector3.new(w[1].X, 3, w[1].Z), Position = center + Vector3.new(w[2].X, 1.5, w[2].Z), Color = zone.Decor:Lerp(Color3.new(0, 0, 0), 0.3), Material = Enum.Material.Slate, CanQuery = false, Parent = folder })
 	end
 
-	if index == 1 then
-		local spawn = Instance.new("SpawnLocation")
-		spawn.Name = "Spawn"
-		spawn.Anchored = true
-		spawn.Size = Vector3.new(12, 1, 12)
-		spawn.Position = spawnPoint(zone.Name) + Vector3.new(0, 0.5, 0)
-		spawn.Color = Color3.fromRGB(255, 255, 255)
-		spawn.Material = Enum.Material.Neon
-		spawn.Duration = 0
-		spawn.Parent = folder
-	else
-		makePart({ Name = "Pad", Size = Vector3.new(12, 1, 12), Position = spawnPoint(zone.Name) + Vector3.new(0, 0.5, 0), Color = zone.Decor, Material = Enum.Material.Neon, Parent = folder })
-	end
+	local arrival = spawnPoint(zone.Name)
 
-	-- Sichere Zone (Kreis)
+	-- Sichere Zone (gruener Kreis) rund um die Ankunft
 	makePart({
 		Name = "SafeZone",
 		Shape = Enum.PartType.Cylinder,
 		Size = Vector3.new(0.2, Config.SafeZoneRadius * 2, Config.SafeZoneRadius * 2),
-		CFrame = CFrame.new(spawnPoint(zone.Name) + Vector3.new(0, 0.05, 0)) * CFrame.Angles(0, 0, math.rad(90)),
+		CFrame = CFrame.new(arrival + Vector3.new(0, 0.05, 0)) * CFrame.Angles(0, 0, math.rad(90)),
 		Color = Color3.fromRGB(120, 255, 160),
-		Transparency = 0.6,
+		Transparency = 0.7,
 		Material = Enum.Material.Neon,
 		CanCollide = false,
 		CanQuery = false,
 		Parent = folder,
 	})
 
-	local sign = makePart({ Name = "Sign", Size = Vector3.new(16, 6, 1), Position = center + Vector3.new(0, 10, 45), Color = Color3.fromRGB(40, 40, 60), Parent = folder })
-	makeBillboard(sign, "Welt: " .. zone.Name .. "\n(Sichere Zone)", Color3.new(1, 1, 1), 0, 300, 70)
+	-- Portal zurueck zur Lobby (hinter der Ankunft)
+	buildPortal(folder, CFrame.new(arrival + Vector3.new(0, 0, 22)), Color3.fromRGB(255, 255, 255), "Zur Lobby", function(player)
+		local root = player.Character and player.Character:FindFirstChild("HumanoidRootPart")
+		if root then
+			root.CFrame = CFrame.new(LobbySpawn + Vector3.new(0, 4, 0))
+		end
+	end)
 
+	-- Eier-Stand in der sicheren Zone
+	buildEggStand(folder, arrival + Vector3.new(-18, 0, -2), zone)
+
+	-- Deko (Baeume, Felsen ...)
 	local rng = Random.new(index * 1000)
-	for _ = 1, 22 do
-		local x = rng:NextNumber(-size / 2 + 8, size / 2 - 8)
-		local z = rng:NextNumber(-size / 2 + 8, size / 2 - 8)
-		if (Vector3.new(x, 0, z) - Vector3.new(0, 0, 20)).Magnitude > Config.SafeZoneRadius + 10 then
-			buildDecor(folder, center + Vector3.new(x, 0, z), zone)
+	for _ = 1, 60 do
+		local x = rng:NextNumber(-size / 2 + 10, size / 2 - 10)
+		local z = rng:NextNumber(-size / 2 + 10, size / 2 - 10)
+		local pos = center + Vector3.new(x, 0, z)
+		if (pos - arrival).Magnitude > Config.SafeZoneRadius + 15 and (pos - (center + Vector3.new(0, 0, -70))).Magnitude > 30 then
+			buildDecor(folder, pos, zone, rng)
 		end
 	end
-
-	buildEggStand(folder, center, zone)
 end
 
 for index, zone in ipairs(Config.Zones) do
 	buildZone(zone, index)
+end
+
+-- ============================================================
+--  LOBBY (sicher, mit schoenem Spawn und Portalen)
+-- ============================================================
+do
+	local folder = Instance.new("Folder")
+	folder.Name = "Lobby"
+	folder.Parent = World
+	local r = Config.LobbySize / 2
+
+	-- runder Boden mit Rand
+	cylinder(folder, Vector3.new(r * 2, 4, r * 2), CFrame.new(LobbyCenter - Vector3.new(0, 2, 0)), Color3.fromRGB(225, 225, 235), Enum.Material.Marble)
+	cylinder(folder, Vector3.new(r * 2 + 4, 3, r * 2 + 4), CFrame.new(LobbyCenter - Vector3.new(0, 2.6, 0)), Color3.fromRGB(120, 200, 255), Enum.Material.Neon)
+	cylinder(folder, Vector3.new(r * 1.2, 0.2, r * 1.2), CFrame.new(LobbyCenter + Vector3.new(0, 0.05, 0)), Color3.fromRGB(180, 190, 210), Enum.Material.Marble)
+	-- unsichtbare Wand rundherum
+	for i = 1, 24 do
+		local a = (i / 24) * math.pi * 2
+		local pos = LobbyCenter + Vector3.new(math.cos(a) * r, 25, math.sin(a) * r)
+		makePart({ Size = Vector3.new(2 * math.pi * r / 24 + 2, 50, 2), CFrame = CFrame.lookAt(pos, Vector3.new(LobbyCenter.X, pos.Y, LobbyCenter.Z)), Transparency = 1, CanQuery = false, Parent = folder })
+	end
+
+	-- Brunnen in der Mitte
+	cylinder(folder, Vector3.new(16, 2.5, 16), CFrame.new(LobbyCenter + Vector3.new(0, 1.25, 0)), Color3.fromRGB(200, 200, 215), Enum.Material.Marble)
+	cylinder(folder, Vector3.new(14, 0.4, 14), CFrame.new(LobbyCenter + Vector3.new(0, 2.4, 0)), Color3.fromRGB(80, 170, 255), Enum.Material.Glass).Transparency = 0.3
+	cylinder(folder, Vector3.new(3, 8, 3), CFrame.new(LobbyCenter + Vector3.new(0, 4, 0)), Color3.fromRGB(200, 200, 215), Enum.Material.Marble)
+	local top = ball(folder, 4, LobbyCenter + Vector3.new(0, 9, 0), Color3.fromRGB(150, 230, 255), Enum.Material.Neon)
+	local fountain = Instance.new("ParticleEmitter")
+	fountain.Color = ColorSequence.new(Color3.fromRGB(150, 220, 255))
+	fountain.LightEmission = 0.6
+	fountain.Rate = 60
+	fountain.Lifetime = NumberRange.new(1, 1.4)
+	fountain.Speed = NumberRange.new(12, 16)
+	fountain.SpreadAngle = Vector2.new(25, 25)
+	fountain.Acceleration = Vector3.new(0, -30, 0)
+	fountain.Size = NumberSequence.new(0.5, 0.1)
+	fountain.EmissionDirection = Enum.NormalId.Top
+	fountain.Parent = top
+
+	-- Spawn (schoene runde Plattform mit Leucht-Ring)
+	local spawn = Instance.new("SpawnLocation")
+	spawn.Name = "LobbySpawn"
+	spawn.Anchored = true
+	spawn.Shape = Enum.PartType.Cylinder
+	spawn.Size = Vector3.new(1, 14, 14)
+	spawn.CFrame = CFrame.new(LobbySpawn + Vector3.new(0, 0.5, 0)) * CFrame.Angles(0, 0, math.rad(90))
+	spawn.Color = Color3.fromRGB(255, 255, 255)
+	spawn.Material = Enum.Material.Marble
+	spawn.Duration = 0
+	spawn.Neutral = true
+	spawn.Parent = folder
+	local decal = spawn:FindFirstChildOfClass("Decal")
+	if decal then
+		decal:Destroy()
+	end
+	-- andere Spawn-Punkte (z.B. aus der Baseplate-Vorlage) entfernen,
+	-- damit man immer in der Lobby startet
+	for _, d in ipairs(workspace:GetDescendants()) do
+		if d:IsA("SpawnLocation") and d ~= spawn then
+			d:Destroy()
+		end
+	end
+	cylinder(folder, Vector3.new(15.5, 0.6, 15.5), CFrame.new(LobbySpawn + Vector3.new(0, 0.6, 0)), Color3.fromRGB(120, 220, 255), Enum.Material.Neon).CanCollide = false
+
+	-- Laternen
+	for i = 1, 8 do
+		local a = (i / 8) * math.pi * 2 + 0.2
+		local pos = LobbyCenter + Vector3.new(math.cos(a) * (r - 8), 0, math.sin(a) * (r - 8))
+		cylinder(folder, Vector3.new(1, 10, 1), CFrame.new(pos + Vector3.new(0, 5, 0)), Color3.fromRGB(50, 50, 60), Enum.Material.Metal)
+		local lamp = ball(folder, 2.2, pos + Vector3.new(0, 10.5, 0), Color3.fromRGB(255, 230, 160), Enum.Material.Neon)
+		local l = Instance.new("PointLight")
+		l.Range = 18
+		l.Color = Color3.fromRGB(255, 220, 150)
+		l.Parent = lamp
+	end
+
+	-- eigene Lobby-Deko aus der Toolbox (Modelle > Deko > Lobby)
+	local lobbyDeko = getModelFolder("Deko", "Lobby")
+	if lobbyDeko then
+		local rng = Random.new(42)
+		local list = lobbyDeko:GetChildren()
+		for i = 1, math.min(#list * 3, 12) do
+			local a = rng:NextNumber(0, math.pi * 2)
+			local pos = LobbyCenter + Vector3.new(math.cos(a) * (r - 14), 0, math.sin(a) * (r - 14))
+			placeOnGround(list[(i - 1) % #list + 1], pos, 1).Parent = folder
+		end
+	end
+
+	-- Titel
+	local titlePart = makePart({ Size = Vector3.new(1, 1, 1), Position = LobbyCenter + Vector3.new(0, 22, 0), Transparency = 1, CanCollide = false, CanQuery = false, Parent = folder })
+	makeBillboard(titlePart, Config.GameName, Color3.fromRGB(255, 220, 80), 0, 800, 90)
+
+	-- Portale im Halbkreis
+	local count = #Config.Zones
+	for i, zone in ipairs(Config.Zones) do
+		local a = math.pi + (i / (count + 1)) * math.pi
+		local pos = LobbyCenter + Vector3.new(math.cos(a) * (r - 18), 0, math.sin(a) * (r - 18))
+		local title = zone.Name
+		if zone.Price > 0 then
+			title = zone.Name .. "\n" .. Config.FormatNumber(zone.Price) .. " Kristalle"
+		end
+		buildPortal(folder, CFrame.lookAt(pos, Vector3.new(LobbyCenter.X, 0, LobbyCenter.Z)), zone.Decor, title, function(player)
+			tryEnterZone(player, zone.Name)
+		end)
+	end
 end
 
 Lighting.ClockTime = 14
@@ -547,14 +945,15 @@ Lighting.OutdoorAmbient = Color3.fromRGB(140, 140, 160)
 
 local function randomZonePosition(zoneName, margin)
 	local center = ZoneCenters[zoneName]
+	local arrival = spawnPoint(zoneName)
 	local half = Config.ZoneSize / 2 - (margin or 12)
 	for _ = 1, 30 do
-		local offset = Vector3.new(math.random(-half, half), 0, math.random(-half, half))
-		if (offset - Vector3.new(0, 0, 20)).Magnitude > Config.SafeZoneRadius + 8 then
-			return center + offset
+		local pos = center + Vector3.new(math.random(-half, half), 0, math.random(-half, half))
+		if (pos - arrival).Magnitude > Config.SafeZoneRadius + 12 then
+			return pos
 		end
 	end
-	return center + Vector3.new(half, 0, -half)
+	return center
 end
 
 -- ============================================================
@@ -588,9 +987,10 @@ local LastHit = {}   -- [model] = { [player] = os.clock() } fuer Monster-Angriff
 local function addHPBar(main, width, height, offsetY, color)
 	local bb = Instance.new("BillboardGui")
 	bb.Name = "HPBar"
-	bb.Size = UDim2.new(0, width, 0, height)
+	bb.Size = UDim2.new(width / 25, 0, height / 25, 0)
 	bb.StudsOffset = Vector3.new(0, offsetY, 0)
-	bb.MaxDistance = width > 150 and 300 or 80
+	bb.MaxDistance = width > 150 and 300 or 60
+	bb.LightInfluence = 0
 	bb.Parent = main
 
 	local back = Instance.new("Frame")
@@ -700,14 +1100,23 @@ local function createMonster(zoneName, monsterType, position, kind, customInfo)
 	model.Name = monsterType
 	local main = makePart({
 		Name = "Main",
+		Shape = Enum.PartType.Ball,
 		Size = Vector3.new(s, s, s),
 		CFrame = CFrame.new(position + Vector3.new(0, s / 2, 0)),
 		Color = info.Color,
-		Material = (kind == "Boss") and Enum.Material.Neon or Enum.Material.SmoothPlastic,
+		Material = Enum.Material.SmoothPlastic,
 		CanCollide = false,
 		Parent = model,
 	})
-	local function add(size, offset, color, material, shape)
+
+	-- Eigenes Modell aus der Toolbox? (ServerStorage > Modelle > Monster > Name)
+	local templates = getModelFolder("Monster")
+	local template = templates and templates:FindFirstChild(monsterType)
+	if template then
+		main.Transparency = 1
+		attachVisual(main, template, s * 1.4)
+	else
+		local function add(size, offset, color, material, shape)
 		local p = makePart({
 			Size = size,
 			CFrame = main.CFrame * offset,
@@ -734,6 +1143,7 @@ local function createMonster(zoneName, monsterType, position, kind, customInfo)
 		-- Krone
 		add(Vector3.new(s * 0.6, s * 0.2, s * 0.6), CFrame.new(0, s * 0.6, 0), Color3.fromRGB(255, 210, 40), Enum.Material.Neon)
 	end
+	end -- Ende: Monster aus Bloecken
 
 	setupTarget(model, main, kind, monsterType, zoneName, info.HP, info.Reward)
 	model:SetAttribute("Damage", info.Damage)
@@ -949,20 +1359,29 @@ task.spawn(function()
 				end
 				local flat = Vector3.new(goal.X - main.Position.X, 0, goal.Z - main.Position.Z)
 				local dist = flat.Magnitude
-				local hop = math.abs(math.sin(now * 8)) * 0.6
-				local pos = Vector3.new(main.Position.X, groundY + hop, main.Position.Z)
+				local pos = Vector3.new(main.Position.X, groundY, main.Position.Z)
+				local moving = false
 				if dist > reach then
 					local step = math.min(model:GetAttribute("Speed") * dt, dist - reach)
-					pos = pos + flat.Unit * step
+					local newPos = pos + flat.Unit * step
 					-- nicht in die sichere Zone laufen
-					if inSafeZone(pos) then
-						pos = Vector3.new(main.Position.X, groundY + hop, main.Position.Z)
+					if not inSafeZone(newPos) then
+						pos = newPos
+						moving = true
 					end
 				end
+				-- beim Laufen leicht hin und her watscheln (statt hoch und runter huepfen)
+				local waddle = moving and CFrame.Angles(0, 0, math.rad(math.sin(now * 9) * 7)) or CFrame.new()
 				if dist > 0.5 then
-					model:PivotTo(CFrame.lookAt(pos, Vector3.new(goal.X, pos.Y, goal.Z)))
+					model:PivotTo(CFrame.lookAt(pos, Vector3.new(goal.X, pos.Y, goal.Z)) * waddle)
 				else
-					model:PivotTo(CFrame.new(pos) * (main.CFrame - main.Position))
+					local look = main.CFrame.LookVector
+					local flatLook = Vector3.new(look.X, 0, look.Z)
+					if flatLook.Magnitude > 0.01 then
+						model:PivotTo(CFrame.lookAt(pos, pos + flatLook))
+					else
+						model:PivotTo(CFrame.new(pos))
+					end
 				end
 
 				-- Angreifen
@@ -1129,14 +1548,28 @@ local function createPetModel(player, pet, id)
 	if root then
 		body.CFrame = root.CFrame
 	end
-	local function attach(size, offset, color, shape)
-		local p = makePart({ Size = size, Color = color, Shape = shape or Enum.PartType.Ball, CanQuery = false, CanTouch = false, CFrame = body.CFrame * offset, Parent = body })
-		weldTo(body, p)
+	-- Eigenes Modell aus der Toolbox? (ServerStorage > Modelle > Pets > Name)
+	local templates = getModelFolder("Pets")
+	local template = templates and templates:FindFirstChild(pet.Name)
+	if template then
+		body.Transparency = 1
+		local visual = attachVisual(body, template, 3)
+		visual.Parent = body
+		for _, d in ipairs(visual:GetDescendants()) do
+			if d:IsA("BasePart") then
+				d.CanQuery = false
+			end
+		end
+	else
+		local function attach(size, offset, color, shape)
+			local p = makePart({ Size = size, Color = color, Shape = shape or Enum.PartType.Ball, CanQuery = false, CanTouch = false, CFrame = body.CFrame * offset, Parent = body })
+			weldTo(body, p)
+		end
+		attach(Vector3.new(0.45, 0.45, 0.45), CFrame.new(-0.45, 0.3, -0.95), Color3.new(0, 0, 0))
+		attach(Vector3.new(0.45, 0.45, 0.45), CFrame.new(0.45, 0.3, -0.95), Color3.new(0, 0, 0))
+		attach(Vector3.new(0.6, 0.9, 0.3), CFrame.new(-0.6, 1.1, 0), rarityColor, Enum.PartType.Block)
+		attach(Vector3.new(0.6, 0.9, 0.3), CFrame.new(0.6, 1.1, 0), rarityColor, Enum.PartType.Block)
 	end
-	attach(Vector3.new(0.45, 0.45, 0.45), CFrame.new(-0.45, 0.3, -0.95), Color3.new(0, 0, 0))
-	attach(Vector3.new(0.45, 0.45, 0.45), CFrame.new(0.45, 0.3, -0.95), Color3.new(0, 0, 0))
-	attach(Vector3.new(0.6, 0.9, 0.3), CFrame.new(-0.6, 1.1, 0), rarityColor, Enum.PartType.Block)
-	attach(Vector3.new(0.6, 0.9, 0.3), CFrame.new(0.6, 1.1, 0), rarityColor, Enum.PartType.Block)
 	if pet.Rarity == "Admin" then
 		local sp = Instance.new("Sparkles")
 		sp.SparkleColor = rarityColor
@@ -1255,31 +1688,97 @@ attachSword = function(player)
 	if not sword or not hand then
 		return
 	end
+	local grip = hand.CFrame * CFrame.new(0, -hand.Size.Y / 2, 0) * CFrame.Angles(-math.pi / 2, 0, 0)
+
+	local function finishParts(model)
+		for _, d in ipairs(model:GetDescendants()) do
+			if d:IsA("BasePart") then
+				d.Anchored = false
+				d.CanCollide = false
+				d.CanQuery = false
+				d.CanTouch = false
+				d.Massless = true
+			end
+		end
+	end
+
+	-- Eigenes Schwert aus der Toolbox? (ServerStorage > Modelle > Schwerter > Name)
+	local templates = getModelFolder("Schwerter")
+	local template = templates and templates:FindFirstChild(sword.Name)
+	if template then
+		local model = cloneAsModel(template)
+		model.Name = "SwordVisual"
+		local handle = model:FindFirstChild("Handle")
+		finishParts(model)
+		if template:IsA("Tool") and handle and handle:IsA("BasePart") then
+			-- richtige Haltung wie bei einem echten Roblox-Tool
+			local attachment = hand:FindFirstChild("RightGripAttachment")
+			local weld = Instance.new("Weld")
+			weld.Part0 = hand
+			weld.Part1 = handle
+			weld.C0 = attachment and attachment.CFrame or CFrame.new(0, -hand.Size.Y / 2, 0) * CFrame.Angles(-math.pi / 2, 0, 0)
+			weld.C1 = template.Grip
+			weld.Parent = handle
+			model.Parent = char
+		else
+			scaleModelTo(model, 5)
+			local cf = model:GetBoundingBox()
+			model:PivotTo(grip * CFrame.new(0, 2.2, 0) * cf:ToObjectSpace(model:GetPivot()))
+			for _, d in ipairs(model:GetDescendants()) do
+				if d:IsA("BasePart") then
+					local w = Instance.new("WeldConstraint")
+					w.Part0 = hand
+					w.Part1 = d
+					w.Parent = d
+				end
+			end
+			model.Parent = char
+		end
+		return
+	end
+
+	-- Schwert aus Bloecken: Griff, Knauf, Parierstange, Klinge und Spitze
 	local model = Instance.new("Model")
 	model.Name = "SwordVisual"
-	local grip = hand.CFrame * CFrame.new(0, -hand.Size.Y / 2, 0) * CFrame.Angles(-math.pi / 2, 0, 0)
-	local shiny = Config.Rarities[sword.Rarity].Order >= 3
-	local parts = {
-		{ Vector3.new(0.35, 1.2, 0.35), CFrame.new(0, 0, 0), Color3.fromRGB(70, 45, 25), Enum.Material.Wood },
-		{ Vector3.new(1.4, 0.25, 0.45), CFrame.new(0, 0.7, 0), Color3.fromRGB(255, 210, 60), Enum.Material.Metal },
-		{ Vector3.new(0.35, 3.6, 0.15), CFrame.new(0, 2.6, 0), sword.Color, shiny and Enum.Material.Neon or Enum.Material.Metal },
-	}
-	for _, info in ipairs(parts) do
+	local rarity = Config.Rarities[sword.Rarity]
+	local shiny = rarity.Order >= 3
+	local bladeMat = shiny and Enum.Material.Neon or Enum.Material.Metal
+	local function piece(size, offset, color, material, shape)
 		local p = Instance.new("Part")
-		p.Size = info[1]
-		p.CFrame = grip * info[2]
-		p.Color = info[3]
-		p.Material = info[4]
-		p.CanCollide = false
-		p.CanQuery = false
-		p.CanTouch = false
-		p.Massless = true
+		p.Shape = shape or Enum.PartType.Block
+		p.Size = size
+		p.CFrame = grip * offset
+		p.Color = color
+		p.Material = material
 		p.Parent = model
 		local w = Instance.new("WeldConstraint")
 		w.Part0 = hand
 		w.Part1 = p
 		w.Parent = p
+		return p
 	end
+	piece(Vector3.new(0.3, 1.1, 0.3), CFrame.new(0, 0, 0), Color3.fromRGB(60, 40, 25), Enum.Material.Fabric)
+	piece(Vector3.new(0.45, 0.45, 0.45), CFrame.new(0, -0.65, 0), rarity.Color, Enum.Material.Neon, Enum.PartType.Ball)
+	piece(Vector3.new(1.6, 0.25, 0.4), CFrame.new(0, 0.65, 0), Color3.fromRGB(255, 205, 60), Enum.Material.Metal)
+	piece(Vector3.new(0.4, 3.4, 0.12), CFrame.new(0, 2.5, 0), sword.Color, bladeMat)
+	local tip = Instance.new("WedgePart")
+	tip.Size = Vector3.new(0.12, 0.6, 0.2)
+	tip.CFrame = grip * CFrame.new(0, 4.5, 0.1) * CFrame.Angles(0, math.rad(90), 0)
+	tip.Color = sword.Color
+	tip.Material = bladeMat
+	tip.Parent = model
+	local tw = Instance.new("WeldConstraint")
+	tw.Part0 = hand
+	tw.Part1 = tip
+	tw.Parent = tip
+	if shiny then
+		local light = Instance.new("PointLight")
+		light.Color = sword.Color
+		light.Range = 8
+		light.Brightness = 1.5
+		light.Parent = model:FindFirstChildWhichIsA("BasePart")
+	end
+	finishParts(model)
 	model.Parent = char
 end
 
@@ -1503,6 +2002,10 @@ RE.UnlockZone.OnServerEvent:Connect(function(player, zoneName)
 end)
 
 RE.Teleport.OnServerEvent:Connect(function(player, zoneName)
+	if zoneName == "Lobby" then
+		teleportTo(player, LobbySpawn)
+		return
+	end
 	local data = PlayerData[player]
 	if not data or type(zoneName) ~= "string" or not data.Zones[zoneName] or not ZoneCenters[zoneName] then
 		return
@@ -1510,6 +2013,26 @@ RE.Teleport.OnServerEvent:Connect(function(player, zoneName)
 	data.LastZone = zoneName
 	teleportTo(player, spawnPoint(zoneName))
 end)
+
+-- Portal in der Lobby betreten
+tryEnterZone = function(player, zoneName)
+	local data = PlayerData[player]
+	local zone, index = Config.GetZone(zoneName)
+	if not data or not zone then
+		return
+	end
+	if data.Zones[zoneName] then
+		data.LastZone = zoneName
+		teleportTo(player, spawnPoint(zoneName))
+		return
+	end
+	local previous = Config.Zones[index - 1]
+	if previous and not data.Zones[previous.Name] then
+		notify(player, "Gesperrt! Schalte zuerst die Welt " .. previous.Name .. " frei.", RED)
+	else
+		notify(player, "Gesperrt! Kaufe " .. zoneName .. " fuer " .. Config.FormatNumber(zone.Price) .. " Kristalle im Welten-Menue.", Color3.fromRGB(255, 200, 100))
+	end
+end
 
 RE.Rebirth.OnServerEvent:Connect(function(player)
 	local data = PlayerData[player]
@@ -1527,7 +2050,7 @@ RE.Rebirth.OnServerEvent:Connect(function(player)
 	data.LastZone = "Wald"
 	notify(player, "REBIRTH! Ab jetzt x" .. (1 + data.Rebirths * Config.RebirthBonus) .. " Kristalle!", Color3.fromRGB(255, 200, 40))
 	notifyAll(player.Name .. " hat Rebirth " .. data.Rebirths .. " erreicht!", Color3.fromRGB(255, 200, 40))
-	teleportTo(player, spawnPoint("Wald"))
+	teleportTo(player, LobbySpawn)
 	sendData(player)
 end)
 
@@ -2184,10 +2707,7 @@ local function onCharacterAdded(player, char)
 		return
 	end
 	task.wait(0.3)
-	-- in der letzten Welt wieder spawnen
-	if data.LastZone and data.Zones[data.LastZone] and data.LastZone ~= "Wald" then
-		teleportTo(player, spawnPoint(data.LastZone))
-	end
+	-- Man spawnt immer in der sicheren Lobby (SpawnLocation dort)
 	refreshPetVisuals(player)
 	attachSword(player)
 	applyFunStuff(player)
@@ -2266,6 +2786,7 @@ Players.PlayerRemoving:Connect(function(player)
 	lastAttack[player] = nil
 	lastEgg[player] = nil
 	lastAdminAction[player] = nil
+	touchCooldown[player] = nil
 	for _, hitBy in pairs(HitBy) do
 		hitBy[player] = nil
 	end

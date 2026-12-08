@@ -431,15 +431,64 @@ scaled(hatchFrame)
 local hatchSource = label({ Size = UDim2.new(1, -20, 0, 28), Position = UDim2.new(0, 10, 0, 6), Text = "", ZIndex = 11, MaxText = 22, TextColor3 = COLORS.Yellow, Parent = hatchFrame })
 local hatchEgg = new("Frame", {
 	Size = UDim2.new(0, 110, 0, 140),
-	Position = UDim2.new(0.5, -55, 0, 40),
+	AnchorPoint = Vector2.new(0.5, 0.5),
+	Position = UDim2.new(0.5, 0, 0, 110),
 	BackgroundColor3 = Color3.fromRGB(240, 240, 220),
 	ZIndex = 11,
 	Parent = hatchFrame,
 }, { new("UICorner", { CornerRadius = UDim.new(0.5, 0) }), stroke(Color3.new(0, 0, 0), 3) })
+-- das Pet, das herauskommt (runde Kugel in Seltenheits-Farbe)
+local hatchPet = new("Frame", {
+	Size = UDim2.new(0, 120, 0, 120),
+	AnchorPoint = Vector2.new(0.5, 0.5),
+	Position = UDim2.new(0.5, 0, 0, 110),
+	BackgroundColor3 = COLORS.White,
+	Visible = false,
+	ZIndex = 12,
+	Parent = hatchFrame,
+}, { new("UICorner", { CornerRadius = UDim.new(0.5, 0) }), stroke(Color3.new(0, 0, 0), 3) })
+local hatchPetScale = new("UIScale", { Scale = 1, Parent = hatchPet })
+-- Augen fuer das Pet
+new("Frame", { Size = UDim2.new(0, 14, 0, 14), Position = UDim2.new(0.3, -7, 0.4, -7), BackgroundColor3 = Color3.new(0, 0, 0), ZIndex = 13, Parent = hatchPet }, { new("UICorner", { CornerRadius = UDim.new(0.5, 0) }) })
+new("Frame", { Size = UDim2.new(0, 14, 0, 14), Position = UDim2.new(0.7, -7, 0.4, -7), BackgroundColor3 = Color3.new(0, 0, 0), ZIndex = 13, Parent = hatchPet }, { new("UICorner", { CornerRadius = UDim.new(0.5, 0) }) })
+-- weisser Blitz beim Aufplatzen
+local hatchFlash = new("Frame", {
+	Size = UDim2.new(1, 0, 1, 0),
+	BackgroundColor3 = COLORS.White,
+	BackgroundTransparency = 1,
+	ZIndex = 14,
+	Parent = hatchFrame,
+}, { corner(20) })
 local hatchName = label({ Size = UDim2.new(1, -20, 0, 40), Position = UDim2.new(0, 10, 0, 190), Text = "", ZIndex = 11, MaxText = 34, Parent = hatchFrame })
 local hatchInfo = label({ Size = UDim2.new(1, -20, 0, 40), Position = UDim2.new(0, 10, 0, 236), Text = "", ZIndex = 11, MaxText = 20, Parent = hatchFrame })
 local hatchQueue = {}
 local hatching = false
+local hatchCracks = {}
+
+local function addCrack()
+	local c = new("Frame", {
+		Size = UDim2.new(0, math.random(22, 46), 0, 3),
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		Position = UDim2.new(math.random(25, 75) / 100, 0, math.random(20, 80) / 100, 0),
+		Rotation = math.random(-70, 70),
+		BackgroundColor3 = Color3.fromRGB(40, 30, 20),
+		BorderSizePixel = 0,
+		ZIndex = 12,
+		Parent = hatchEgg,
+	})
+	table.insert(hatchCracks, c)
+end
+
+local function wobble(times, angle, speed)
+	for i = 1, times do
+		local tw = TweenService:Create(hatchEgg, TweenInfo.new(speed, Enum.EasingStyle.Sine), { Rotation = (i % 2 == 0) and angle or -angle })
+		tw:Play()
+		tw.Completed:Wait()
+	end
+	local back = TweenService:Create(hatchEgg, TweenInfo.new(speed), { Rotation = 0 })
+	back:Play()
+	back.Completed:Wait()
+end
 
 local function playHatch()
 	if hatching or #hatchQueue == 0 then
@@ -449,24 +498,60 @@ local function playHatch()
 	local entry = table.remove(hatchQueue, 1)
 	local pet = entry.Pet
 	local color = Config.Rarities[pet.Rarity].Color
+
+	-- Farbe vom Ei (oder Truhe / Geschenk)
+	local eggColor = Color3.fromRGB(240, 240, 220)
+	local eggInfo = Config.Eggs[tostring(entry.Source)]
+	if eggInfo then
+		eggColor = eggInfo.Color
+	elseif tostring(entry.Source):find("truhe") or tostring(entry.Source):find("Truhe") then
+		eggColor = Color3.fromRGB(150, 95, 45)
+	end
+
+	for _, c in ipairs(hatchCracks) do
+		c:Destroy()
+	end
+	hatchCracks = {}
 	hatchFrame.Visible = true
 	hatchSource.Text = tostring(entry.Source or "")
-	hatchEgg.BackgroundColor3 = Color3.fromRGB(240, 240, 220)
+	hatchEgg.Visible = true
+	hatchEgg.BackgroundColor3 = eggColor
 	hatchEgg.Rotation = 0
-	hatchName.Text = "..."
-	hatchName.TextColor3 = COLORS.White
+	hatchPet.Visible = false
+	hatchFlash.BackgroundTransparency = 1
+	hatchName.Text = ""
 	hatchInfo.Text = ""
-	for i = 1, 6 do
-		local tw = TweenService:Create(hatchEgg, TweenInfo.new(0.08), { Rotation = (i % 2 == 0) and 15 or -15 })
-		tw:Play()
-		tw.Completed:Wait()
+
+	-- 1. Ei wackelt, bekommt immer mehr Risse und wackelt immer staerker
+	wobble(3, 8, 0.12)
+	addCrack()
+	addCrack()
+	task.wait(0.15)
+	wobble(4, 14, 0.09)
+	for _ = 1, 3 do
+		addCrack()
 	end
-	hatchEgg.Rotation = 0
-	hatchEgg.BackgroundColor3 = color
+	task.wait(0.15)
+	wobble(6, 20, 0.06)
+	for _ = 1, 4 do
+		addCrack()
+	end
+	task.wait(0.1)
+
+	-- 2. Ei platzt auf: Blitz!
+	hatchFlash.BackgroundTransparency = 0
+	hatchEgg.Visible = false
+	TweenService:Create(hatchFlash, TweenInfo.new(0.5), { BackgroundTransparency = 1 }):Play()
+
+	-- 3. Pet springt heraus
+	hatchPet.BackgroundColor3 = color
+	hatchPet.Visible = true
+	hatchPetScale.Scale = 0.1
+	TweenService:Create(hatchPetScale, TweenInfo.new(0.45, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Scale = 1 }):Play()
 	hatchName.Text = pet.Name
 	hatchName.TextColor3 = color
 	hatchInfo.Text = pet.Rarity .. "  |  Power " .. Config.FormatNumber(pet.Power) .. "  |  " .. tostring(entry.Chance) .. "%"
-	task.wait(2)
+	task.wait(2.2)
 	hatchFrame.Visible = false
 	hatching = false
 	playHatch()
@@ -635,7 +720,12 @@ end
 
 Tabs.Welten = function()
 	panelTitle.Text = "Welten"
-	infoText("Neue Welten = staerkere Monster, bessere Kristalle, Eier und Truhen!", COLORS.Yellow, 40)
+	infoText("Neue Welten = staerkere Monster, bessere Kristalle, Eier und Truhen! In der Lobby gibt es Portale.", COLORS.Yellow, 44)
+	bigButton("Zur Lobby", Color3.fromRGB(120, 200, 255), function()
+		R("Teleport"):FireServer("Lobby")
+		panel.Visible = false
+		CurrentTab = nil
+	end)
 	for i, zone in ipairs(Config.Zones) do
 		local r = row(58)
 		r.BackgroundColor3 = zone.Ground:Lerp(Color3.new(0, 0, 0), 0.55)

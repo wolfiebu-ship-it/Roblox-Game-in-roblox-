@@ -30,7 +30,7 @@ Config.HitRange = 22           -- wie nah man am Ziel sein muss (Studs)
 Config.HitCooldown = 0.3       -- Sekunden zwischen zwei Schlaegen
 Config.PetHitInterval = 1      -- Pets greifen jede Sekunde an
 Config.PetRange = 40           -- Pets suchen Ziele in diesem Umkreis
-Config.SafeZoneRadius = 28     -- rund um den Spawn greifen Monster nicht an
+Config.SafeZoneRadius = 30     -- rund um das Portal in jeder Welt greifen Monster nicht an
 
 -- Pets / Schwerter
 Config.MaxEquippedPets = 4
@@ -141,10 +141,28 @@ Config.Zones = {
 	{ Name = "Eis",    Price = 30000,  Ground = Color3.fromRGB(220, 240, 255), Decor = Color3.fromRGB(180, 220, 255), Crystals = { "Eiskristall", "Saphir" },    Monsters = { "Schneemann", "Eisgolem" },   Boss = "Frostkoenig",    Egg = "Eisei",     ChestCrystals = 3500,   GiantReward = 120000 },
 	{ Name = "Vulkan", Price = 250000, Ground = Color3.fromRGB(60, 40, 40),    Decor = Color3.fromRGB(255, 90, 20),   Crystals = { "Magmastein", "Rubin" },       Monsters = { "Feuergeist", "Lavagolem" },  Boss = "Vulkandrache",   Egg = "Vulkanei",  ChestCrystals = 30000,  GiantReward = 900000 },
 }
-Config.CrystalsPerZone = 12
-Config.MonstersPerZone = 7
-Config.ZoneSize = 220
-Config.ZoneSpacing = 420
+Config.CrystalsPerZone = 24
+Config.MonstersPerZone = 14
+Config.ZoneSize = 420          -- Groesse jeder Welt (viel Platz!)
+Config.ZoneSpacing = 800       -- Abstand zwischen den Welten
+Config.LobbyPosition = Vector3.new(0, 0, -900) -- die sichere Lobby mit den Portalen
+Config.LobbySize = 160
+
+-- Eier: so lange muss man gedrueckt halten (Sekunden)
+Config.EggHoldTime = 0.5
+
+-- ============================================================
+--  EIGENE 3D-MODELLE (aus der Toolbox)
+--  Im Explorer unter ServerStorage > Modelle gibt es Ordner.
+--  Zieh Modelle aus der Toolbox dort hinein:
+--    Modelle > Deko > Wald / Wueste / Eis / Vulkan  (Baeume, Steine ... beliebig viele)
+--    Modelle > Monster   (Modell genau so nennen wie das Monster, z.B. "Schleim")
+--    Modelle > Pets      (Modell genau so nennen wie das Pet, z.B. "Hund")
+--    Modelle > Schwerter (Modell/Tool genau so nennen wie das Schwert, z.B. "Goldschwert")
+--  Was fehlt, wird automatisch aus Bloecken gebaut.
+--  Skripte in Toolbox-Modellen werden zur Sicherheit automatisch geloescht.
+-- ============================================================
+Config.ModelFolderName = "Modelle"
 
 function Config.GetZone(name)
 	for index, zone in ipairs(Config.Zones) do

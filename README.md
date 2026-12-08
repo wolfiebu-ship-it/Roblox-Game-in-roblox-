@@ -22,6 +22,28 @@ Ein Roblox-Simulator: Bekämpfe Monster und Bosse, baue Kristalle ab, sammle Pet
 | 💠 **Riesenkristall** | Alle 90 Sekunden erscheint ein riesiger Kristall für alle. |
 | 💾 **Speichern** | Dein Fortschritt wird automatisch gespeichert. |
 
+## 🎨 Schöne 3D-Modelle aus der Toolbox benutzen
+
+Das Spiel baut alles aus einfachen Blöcken, **außer** du gibst ihm eigene Modelle. Das geht so:
+
+1. Klappe im **Explorer** **ServerStorage → Modelle** auf. Die Ordner legt das Spiel beim ersten Start automatisch an. Starte also einmal **Play** und dann **Stop**.
+2. Öffne links die **Toolbox** und such zum Beispiel nach „tree“, „slime“, „sword“ oder „dog“.
+3. **Zieh** das Modell mit der Maus in den passenden Ordner:
+
+| Ordner | Was hinein? | Name |
+|---|---|---|
+| `Modelle/Deko/Wald` (bzw. Wueste, Eis, Vulkan, Lobby) | Bäume, Steine, Büsche … beliebig viele | egal |
+| `Modelle/Monster` | ein Monster-Modell | **genau** wie das Monster, z. B. `Schleim` |
+| `Modelle/Pets` | ein Pet-Modell | **genau** wie das Pet, z. B. `Hund` |
+| `Modelle/Schwerter` | ein Schwert (Tool oder Modell) | **genau** wie das Schwert, z. B. `Goldschwert` |
+
+4. Drück **Play**. Das Spiel benutzt jetzt deine Modelle! 🎉
+
+🔒 **Sicherheit:** Skripte in Toolbox-Modellen werden automatisch gelöscht, damit niemand Viren oder Hintertüren in dein Spiel schmuggeln kann.
+
+## 🌀 Lobby und Portale
+Man spawnt in einer **sicheren Lobby** mit Brunnen und Laternen. Dort stehen **Portale** zu den Welten. In jeder Welt gibt es ein Portal **„Zur Lobby“** zurück.
+
 ## 👑 ADMIN ABUSE
 
 Als Admin siehst du links einen pinken **ADMIN**-Knopf. Im Admin-Menü kannst du:
