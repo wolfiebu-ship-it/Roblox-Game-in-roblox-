@@ -1,19 +1,21 @@
 -- ============================================================
 --  PET EXPEDITION SIMULATOR - Client
 --  (LocalScript in StarterPlayer > StarterPlayerScripts, Name: "GameClient")
---  Baut die ganze Benutzeroberflaeche (Menues, Buttons, Trade-Fenster ...)
+--  Baut die ganze Benutzeroberflaeche (Menues, Buttons, Trade, Admin ...)
 -- ============================================================
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local UserInputService = game:GetService("UserInputService")
 local TweenService = game:GetService("TweenService")
+local Lighting = game:GetService("Lighting")
+local RunService = game:GetService("RunService")
 
 local player = Players.LocalPlayer
 local mouse = player:GetMouse()
 local Config = require(ReplicatedStorage:WaitForChild("Config"))
 local Remotes = ReplicatedStorage:WaitForChild("Remotes")
-local CrystalFolder = workspace:WaitForChild("Crystals")
+local TargetFolder = workspace:WaitForChild("Targets")
 
 local function R(name)
 	return Remotes:WaitForChild(name)
@@ -23,10 +25,13 @@ end
 local Data = nil
 local Multiplier = 1
 local PetPower = 0
+local SwordDamage = 1
+local IsAdmin = false
 local PartyInfo = { InParty = false }
 local TradeState = { Active = false }
+local AdminState = { Announced = false, Active = false, Boost = 1 }
 local CurrentTab = nil
-local AutoMine = false
+local AutoAttack = false
 
 -- ============================================================
 --  UI-HILFSFUNKTIONEN
@@ -39,6 +44,7 @@ local COLORS = {
 	Blue = Color3.fromRGB(70, 140, 255),
 	Yellow = Color3.fromRGB(255, 190, 40),
 	Gray = Color3.fromRGB(110, 110, 130),
+	Pink = Color3.fromRGB(255, 80, 255),
 	White = Color3.new(1, 1, 1),
 }
 
@@ -101,24 +107,39 @@ local gui = new("ScreenGui", {
 	Name = "PetExpeditionUI",
 	ResetOnSpawn = false,
 	ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
+	IgnoreGuiInset = false,
 	Parent = player:WaitForChild("PlayerGui"),
 })
 
 -- Kristall-Anzeige oben
 local topBar = new("Frame", {
-	Size = UDim2.new(0, 320, 0, 70),
-	Position = UDim2.new(0.5, -160, 0, 8),
+	Size = UDim2.new(0, 360, 0, 70),
+	Position = UDim2.new(0.5, -180, 0, 8),
 	BackgroundColor3 = COLORS.Panel,
 	BackgroundTransparency = 0.1,
 	Parent = gui,
 }, { corner(14), stroke(Color3.fromRGB(120, 220, 255), 3) })
-
 local crystalLabel = label({ Size = UDim2.new(1, -10, 0, 40), Position = UDim2.new(0, 5, 0, 2), Text = "Kristalle: 0", TextColor3 = Color3.fromRGB(150, 230, 255), MaxText = 34, Parent = topBar })
-local bonusLabel = label({ Size = UDim2.new(1, -10, 0, 22), Position = UDim2.new(0, 5, 0, 44), Text = "", TextColor3 = Color3.fromRGB(220, 220, 220), MaxText = 18, Parent = topBar })
+local bonusLabel = label({ Size = UDim2.new(1, -10, 0, 22), Position = UDim2.new(0, 5, 0, 44), Text = "", TextColor3 = Color3.fromRGB(220, 220, 220), MaxText = 16, Parent = topBar })
 
--- Party-Anzeige links oben
+-- Admin-Abuse-Banner
+local abuseBanner = label({
+	Size = UDim2.new(0, 520, 0, 44),
+	Position = UDim2.new(0.5, -260, 0, 84),
+	BackgroundTransparency = 0.15,
+	BackgroundColor3 = Color3.fromRGB(40, 0, 50),
+	Text = "",
+	MaxText = 30,
+	Visible = false,
+	Parent = gui,
+})
+corner(12).Parent = abuseBanner
+local bannerStroke = stroke(COLORS.Pink, 3)
+bannerStroke.Parent = abuseBanner
+
+-- Party-Anzeige
 local partyLabel = label({
-	Size = UDim2.new(0, 220, 0, 80),
+	Size = UDim2.new(0, 220, 0, 90),
 	Position = UDim2.new(0, 10, 0, 60),
 	Text = "",
 	TextXAlignment = Enum.TextXAlignment.Left,
@@ -129,23 +150,22 @@ local partyLabel = label({
 	Parent = gui,
 })
 
--- Menue-Buttons links
+-- Menue links
 local menu = new("Frame", {
-	Size = UDim2.new(0, 130, 0, 380),
-	Position = UDim2.new(0, 10, 0.5, -170),
+	Size = UDim2.new(0, 130, 0, 500),
+	Position = UDim2.new(0, 10, 0.5, -220),
 	BackgroundTransparency = 1,
 	Parent = gui,
-}, { new("UIListLayout", { Padding = UDim.new(0, 8), SortOrder = Enum.SortOrder.LayoutOrder }) })
+}, { new("UIListLayout", { Padding = UDim.new(0, 6), SortOrder = Enum.SortOrder.LayoutOrder }) })
 
 -- Hauptfenster
 local panel = new("Frame", {
-	Size = UDim2.new(0, 560, 0, 400),
-	Position = UDim2.new(0.5, -280, 0.5, -190),
+	Size = UDim2.new(0, 580, 0, 420),
+	Position = UDim2.new(0.5, -290, 0.5, -200),
 	BackgroundColor3 = COLORS.Panel,
 	Visible = false,
 	Parent = gui,
 }, { corner(16), stroke(Color3.fromRGB(120, 220, 255), 3) })
-new("UISizeConstraint", { MaxSize = Vector2.new(560, 400), Parent = panel })
 
 local panelTitle = label({ Size = UDim2.new(1, -70, 0, 44), Position = UDim2.new(0, 16, 0, 6), Text = "", TextXAlignment = Enum.TextXAlignment.Left, MaxText = 32, Parent = panel })
 button({ Size = UDim2.new(0, 40, 0, 40), Position = UDim2.new(1, -50, 0, 8), Text = "X", BackgroundColor3 = COLORS.Red, Parent = panel }, function()
@@ -162,7 +182,7 @@ local content = new("ScrollingFrame", {
 	CanvasSize = UDim2.new(0, 0, 0, 0),
 	AutomaticCanvasSize = Enum.AutomaticSize.Y,
 	Parent = panel,
-})
+}, { new("UIListLayout", { Padding = UDim.new(0, 6), SortOrder = Enum.SortOrder.LayoutOrder }) })
 
 local function clearContent()
 	for _, child in ipairs(content:GetChildren()) do
@@ -170,31 +190,59 @@ local function clearContent()
 			child:Destroy()
 		end
 	end
-	local layout = content:FindFirstChildOfClass("UIListLayout")
-	if not layout then
-		new("UIListLayout", { Padding = UDim.new(0, 6), SortOrder = Enum.SortOrder.LayoutOrder, Parent = content })
-	end
 end
 
-local function row(order, height)
+local orderCounter = 0
+local function nextOrder()
+	orderCounter = orderCounter + 1
+	return orderCounter
+end
+
+local function row(height)
 	return new("Frame", {
 		Size = UDim2.new(1, -10, 0, height or 54),
 		BackgroundColor3 = COLORS.Panel2,
-		LayoutOrder = order,
+		LayoutOrder = nextOrder(),
 		Parent = content,
 	}, { corner(10) })
 end
 
-local function infoText(order, text, color, height)
-	return label({ Size = UDim2.new(1, -10, 0, height or 30), Text = text, TextColor3 = color or COLORS.White, LayoutOrder = order, TextWrapped = true, MaxText = 22, Parent = content })
+local function infoText(text, color, height)
+	return label({ Size = UDim2.new(1, -10, 0, height or 30), Text = text, TextColor3 = color or COLORS.White, LayoutOrder = nextOrder(), TextWrapped = true, MaxText = 22, Parent = content })
+end
+
+local function bigButton(text, color, onClick)
+	return button({ Size = UDim2.new(1, -10, 0, 42), Text = text, BackgroundColor3 = color, LayoutOrder = nextOrder(), Parent = content }, onClick)
+end
+
+-- Mehrere Buttons nebeneinander: list = { { Text, Color, Funktion }, ... }
+local function buttonRow(list)
+	local f = new("Frame", {
+		Size = UDim2.new(1, -10, 0, 44),
+		BackgroundTransparency = 1,
+		LayoutOrder = nextOrder(),
+		Parent = content,
+	})
+	local w = 1 / #list
+	for i, info in ipairs(list) do
+		button({
+			Size = UDim2.new(w, -6, 1, 0),
+			Position = UDim2.new(w * (i - 1), 3, 0, 0),
+			Text = info[1],
+			BackgroundColor3 = info[2],
+			MaxText = 18,
+			Parent = f,
+		}, info[3])
+	end
+	return f
 end
 
 -- ============================================================
 --  BENACHRICHTIGUNGEN
 -- ============================================================
 local notifyHolder = new("Frame", {
-	Size = UDim2.new(0, 420, 0, 300),
-	Position = UDim2.new(0.5, -210, 0, 86),
+	Size = UDim2.new(0, 440, 0, 300),
+	Position = UDim2.new(0.5, -220, 0, 134),
 	BackgroundTransparency = 1,
 	Parent = gui,
 }, { new("UIListLayout", { Padding = UDim.new(0, 4), SortOrder = Enum.SortOrder.LayoutOrder, HorizontalAlignment = Enum.HorizontalAlignment.Center }) })
@@ -203,7 +251,7 @@ local notifyCount = 0
 local function showNotify(text, color)
 	notifyCount = notifyCount + 1
 	local l = label({
-		Size = UDim2.new(1, 0, 0, 34),
+		Size = UDim2.new(1, 0, 0, 32),
 		BackgroundTransparency = 0.25,
 		BackgroundColor3 = Color3.fromRGB(20, 20, 30),
 		Text = text,
@@ -223,21 +271,55 @@ end
 R("Notify").OnClientEvent:Connect(showNotify)
 
 -- ============================================================
+--  RIESEN-NACHRICHT VOM ADMIN
+-- ============================================================
+local bigMsgFrame = new("Frame", {
+	Size = UDim2.new(0.8, 0, 0, 200),
+	Position = UDim2.new(0.1, 0, 0.3, 0),
+	BackgroundColor3 = Color3.fromRGB(20, 0, 30),
+	BackgroundTransparency = 0.25,
+	Visible = false,
+	ZIndex = 20,
+	Parent = gui,
+}, { corner(20) })
+local bigMsgStroke = stroke(COLORS.Pink, 5)
+bigMsgStroke.Parent = bigMsgFrame
+local bigMsgFrom = label({ Size = UDim2.new(1, -20, 0, 40), Position = UDim2.new(0, 10, 0, 8), Text = "", ZIndex = 21, MaxText = 30, TextColor3 = COLORS.Pink, Parent = bigMsgFrame })
+local bigMsgText = label({ Size = UDim2.new(1, -30, 1, -56), Position = UDim2.new(0, 15, 0, 48), Text = "", ZIndex = 21, MaxText = 80, TextWrapped = true, Parent = bigMsgFrame })
+local bigMsgId = 0
+
+R("BigMessage").OnClientEvent:Connect(function(text, fromName)
+	bigMsgId = bigMsgId + 1
+	local myId = bigMsgId
+	bigMsgFrom.Text = "ADMIN " .. tostring(fromName) .. ":"
+	bigMsgText.Text = text
+	bigMsgFrame.Visible = true
+	bigMsgFrame.Size = UDim2.new(0.1, 0, 0, 40)
+	bigMsgFrame.Position = UDim2.new(0.45, 0, 0.4, 0)
+	TweenService:Create(bigMsgFrame, TweenInfo.new(0.35, Enum.EasingStyle.Back), { Size = UDim2.new(0.8, 0, 0, 200), Position = UDim2.new(0.1, 0, 0.3, 0) }):Play()
+	task.delay(6, function()
+		if bigMsgId == myId then
+			bigMsgFrame.Visible = false
+		end
+	end)
+end)
+
+-- ============================================================
 --  JA/NEIN-POPUP (Party- und Trade-Einladungen)
 -- ============================================================
 local popupQueue = {}
 local popupOpen = false
+local currentPopup = nil
 
 local popup = new("Frame", {
 	Size = UDim2.new(0, 360, 0, 150),
 	Position = UDim2.new(1, -380, 1, -170),
 	BackgroundColor3 = COLORS.Panel,
 	Visible = false,
+	ZIndex = 8,
 	Parent = gui,
 }, { corner(14), stroke(COLORS.Yellow, 3) })
-local popupText = label({ Size = UDim2.new(1, -20, 0, 80), Position = UDim2.new(0, 10, 0, 8), Text = "", TextWrapped = true, MaxText = 24, Parent = popup })
-local popupYes, popupNo
-local currentPopup = nil
+local popupText = label({ Size = UDim2.new(1, -20, 0, 80), Position = UDim2.new(0, 10, 0, 8), Text = "", TextWrapped = true, MaxText = 24, ZIndex = 9, Parent = popup })
 
 local function showNextPopup()
 	if popupOpen or #popupQueue == 0 then
@@ -259,10 +341,10 @@ local function closePopup(answer)
 	showNextPopup()
 end
 
-popupYes = button({ Size = UDim2.new(0.45, 0, 0, 44), Position = UDim2.new(0.03, 0, 1, -54), Text = "Ja", BackgroundColor3 = COLORS.Green, Parent = popup }, function()
+button({ Size = UDim2.new(0.45, 0, 0, 44), Position = UDim2.new(0.03, 0, 1, -54), Text = "Ja", BackgroundColor3 = COLORS.Green, ZIndex = 9, Parent = popup }, function()
 	closePopup(true)
 end)
-popupNo = button({ Size = UDim2.new(0.45, 0, 0, 44), Position = UDim2.new(0.52, 0, 1, -54), Text = "Nein", BackgroundColor3 = COLORS.Red, Parent = popup }, function()
+button({ Size = UDim2.new(0.45, 0, 0, 44), Position = UDim2.new(0.52, 0, 1, -54), Text = "Nein", BackgroundColor3 = COLORS.Red, ZIndex = 9, Parent = popup }, function()
 	closePopup(false)
 end)
 
@@ -284,35 +366,44 @@ R("TradeRequestReceived").OnClientEvent:Connect(function(requester)
 end)
 
 -- ============================================================
---  EI-SCHLUEPF-ANIMATION
+--  PET-SCHLUEPF-ANIMATION (Ei, Truhe, Boss, Admin-Geschenk)
 -- ============================================================
 local hatchFrame = new("Frame", {
-	Size = UDim2.new(0, 340, 0, 260),
-	Position = UDim2.new(0.5, -170, 0.5, -130),
+	Size = UDim2.new(0, 340, 0, 290),
+	Position = UDim2.new(0.5, -170, 0.5, -145),
 	BackgroundColor3 = COLORS.Panel,
 	Visible = false,
 	ZIndex = 10,
 	Parent = gui,
 }, { corner(20), stroke(COLORS.White, 4) })
+local hatchSource = label({ Size = UDim2.new(1, -20, 0, 28), Position = UDim2.new(0, 10, 0, 6), Text = "", ZIndex = 11, MaxText = 22, TextColor3 = COLORS.Yellow, Parent = hatchFrame })
 local hatchEgg = new("Frame", {
 	Size = UDim2.new(0, 110, 0, 140),
-	Position = UDim2.new(0.5, -55, 0, 20),
+	Position = UDim2.new(0.5, -55, 0, 40),
 	BackgroundColor3 = Color3.fromRGB(240, 240, 220),
 	ZIndex = 11,
 	Parent = hatchFrame,
 }, { new("UICorner", { CornerRadius = UDim.new(0.5, 0) }), stroke(Color3.new(0, 0, 0), 3) })
-local hatchName = label({ Size = UDim2.new(1, -20, 0, 40), Position = UDim2.new(0, 10, 0, 168), Text = "", ZIndex = 11, MaxText = 34, Parent = hatchFrame })
-local hatchInfo = label({ Size = UDim2.new(1, -20, 0, 40), Position = UDim2.new(0, 10, 0, 208), Text = "", ZIndex = 11, MaxText = 22, Parent = hatchFrame })
+local hatchName = label({ Size = UDim2.new(1, -20, 0, 40), Position = UDim2.new(0, 10, 0, 190), Text = "", ZIndex = 11, MaxText = 34, Parent = hatchFrame })
+local hatchInfo = label({ Size = UDim2.new(1, -20, 0, 40), Position = UDim2.new(0, 10, 0, 236), Text = "", ZIndex = 11, MaxText = 20, Parent = hatchFrame })
+local hatchQueue = {}
+local hatching = false
 
-R("HatchResult").OnClientEvent:Connect(function(pet, chance)
+local function playHatch()
+	if hatching or #hatchQueue == 0 then
+		return
+	end
+	hatching = true
+	local entry = table.remove(hatchQueue, 1)
+	local pet = entry.Pet
 	local color = Config.Rarities[pet.Rarity].Color
 	hatchFrame.Visible = true
+	hatchSource.Text = tostring(entry.Source or "")
 	hatchEgg.BackgroundColor3 = Color3.fromRGB(240, 240, 220)
 	hatchEgg.Rotation = 0
 	hatchName.Text = "..."
 	hatchName.TextColor3 = COLORS.White
 	hatchInfo.Text = ""
-	-- Ei wackelt
 	for i = 1, 6 do
 		local tw = TweenService:Create(hatchEgg, TweenInfo.new(0.08), { Rotation = (i % 2 == 0) and 15 or -15 })
 		tw:Play()
@@ -322,15 +413,25 @@ R("HatchResult").OnClientEvent:Connect(function(pet, chance)
 	hatchEgg.BackgroundColor3 = color
 	hatchName.Text = pet.Name
 	hatchName.TextColor3 = color
-	hatchInfo.Text = pet.Rarity .. "  |  Power " .. Config.FormatNumber(pet.Power) .. "  |  " .. tostring(chance) .. "%"
-	task.wait(2.2)
+	hatchInfo.Text = pet.Rarity .. "  |  Power " .. Config.FormatNumber(pet.Power) .. "  |  " .. tostring(entry.Chance) .. "%"
+	task.wait(2)
 	hatchFrame.Visible = false
+	hatching = false
+	playHatch()
+end
+
+R("HatchResult").OnClientEvent:Connect(function(pet, chance, source)
+	if not pet then
+		return
+	end
+	table.insert(hatchQueue, { Pet = pet, Chance = chance, Source = source })
+	task.spawn(playHatch)
 end)
 
 -- ============================================================
---  "+Kristalle" ANZEIGE BEIM ABBAUEN
+--  "+Kristalle" ANZEIGE
 -- ============================================================
-R("MineEffect").OnClientEvent:Connect(function(position, amount, isGiant)
+R("HitEffect").OnClientEvent:Connect(function(position, amount, big)
 	local anchor = new("Part", {
 		Anchored = true,
 		CanCollide = false,
@@ -341,7 +442,7 @@ R("MineEffect").OnClientEvent:Connect(function(position, amount, isGiant)
 		Position = position + Vector3.new(0, 3, 0),
 		Parent = workspace,
 	})
-	local bb = new("BillboardGui", { Size = UDim2.new(0, isGiant and 300 or 160, 0, isGiant and 70 or 40), AlwaysOnTop = true, Parent = anchor })
+	local bb = new("BillboardGui", { Size = UDim2.new(0, big and 300 or 160, 0, big and 70 or 40), AlwaysOnTop = true, Parent = anchor })
 	local l = label({ Size = UDim2.new(1, 0, 1, 0), Text = "+" .. Config.FormatNumber(amount), TextColor3 = Color3.fromRGB(150, 230, 255), TextStrokeTransparency = 0, MaxText = 60, Parent = bb })
 	TweenService:Create(anchor, TweenInfo.new(1.2), { Position = anchor.Position + Vector3.new(0, 6, 0) }):Play()
 	TweenService:Create(l, TweenInfo.new(1.2), { TextTransparency = 1, TextStrokeTransparency = 1 }):Play()
@@ -351,10 +452,29 @@ R("MineEffect").OnClientEvent:Connect(function(position, amount, isGiant)
 end)
 
 -- ============================================================
---  TABS (Inhalt der Fenster)
+--  TABS
 -- ============================================================
 local Tabs = {}
+local StaticTabs = { Admin = true } -- werden bei Daten-Updates nicht neu gebaut
 local confirmDelete = nil
+
+local function otherPlayers()
+	local list = {}
+	for _, p in ipairs(Players:GetPlayers()) do
+		if p ~= player then
+			table.insert(list, p)
+		end
+	end
+	return list
+end
+
+local function countTable(t)
+	local n = 0
+	for _ in pairs(t) do
+		n = n + 1
+	end
+	return n
+end
 
 Tabs.Pets = function()
 	panelTitle.Text = "Deine Pets"
@@ -370,21 +490,20 @@ Tabs.Pets = function()
 		equipped[id] = true
 	end
 
-	infoText(0, "Ausgeruestet: " .. #Data.Equipped .. "/" .. Config.MaxEquippedPets .. "   |   Pets: " .. #list .. "/" .. Config.MaxPets, COLORS.White, 26)
-	button({ Size = UDim2.new(1, -10, 0, 40), Text = "Beste Pets ausruesten", BackgroundColor3 = COLORS.Blue, LayoutOrder = 1, Parent = content }, function()
+	infoText("Ausgeruestet: " .. #Data.Equipped .. "/" .. Config.MaxEquippedPets .. "   |   Pets: " .. #list .. "/" .. Config.MaxPets, COLORS.White, 26)
+	bigButton("Beste Pets ausruesten", COLORS.Blue, function()
 		R("EquipBest"):FireServer()
 	end)
 	if #list == 0 then
-		infoText(2, "Du hast noch keine Pets. Kauf ein Ei am Eier-Stand in der Welt (Taste E)!", COLORS.Yellow, 60)
+		infoText("Noch keine Pets! Kauf ein Ei (Taste E am Eier-Stand), oeffne Truhen oder besiege Bosse!", COLORS.Yellow, 60)
 	end
-
-	for i, entry in ipairs(list) do
+	for _, entry in ipairs(list) do
 		local pet = entry.Pet
-		local r = row(i + 10, 54)
+		local r = row(54)
 		local color = Config.Rarities[pet.Rarity].Color
 		new("Frame", { Size = UDim2.new(0, 8, 1, -12), Position = UDim2.new(0, 6, 0, 6), BackgroundColor3 = color, Parent = r }, { corner(4) })
-		label({ Size = UDim2.new(0.42, 0, 0, 28), Position = UDim2.new(0, 22, 0, 2), Text = pet.Name, TextColor3 = color, TextXAlignment = Enum.TextXAlignment.Left, MaxText = 24, Parent = r })
-		label({ Size = UDim2.new(0.42, 0, 0, 20), Position = UDim2.new(0, 22, 0, 30), Text = pet.Rarity .. " | Power " .. Config.FormatNumber(pet.Power), TextColor3 = Color3.fromRGB(200, 200, 200), TextXAlignment = Enum.TextXAlignment.Left, MaxText = 16, Parent = r })
+		label({ Size = UDim2.new(0.44, 0, 0, 28), Position = UDim2.new(0, 22, 0, 2), Text = pet.Name, TextColor3 = color, TextXAlignment = Enum.TextXAlignment.Left, MaxText = 24, Parent = r })
+		label({ Size = UDim2.new(0.44, 0, 0, 20), Position = UDim2.new(0, 22, 0, 30), Text = pet.Rarity .. " | Power " .. Config.FormatNumber(pet.Power), TextColor3 = Color3.fromRGB(200, 200, 200), TextXAlignment = Enum.TextXAlignment.Left, MaxText = 16, Parent = r })
 		if equipped[entry.Id] then
 			button({ Size = UDim2.new(0.25, 0, 0, 40), Position = UDim2.new(0.5, 0, 0, 7), Text = "Ablegen", BackgroundColor3 = COLORS.Gray, Parent = r }, function()
 				R("UnequipPet"):FireServer(entry.Id)
@@ -396,33 +515,67 @@ Tabs.Pets = function()
 		end
 		local del
 		del = button({ Size = UDim2.new(0.2, 0, 0, 40), Position = UDim2.new(0.78, 0, 0, 7), Text = "Loeschen", BackgroundColor3 = COLORS.Red, Parent = r }, function()
-			if confirmDelete == entry.Id then
+			if confirmDelete == "p" .. entry.Id then
 				confirmDelete = nil
 				R("DeletePet"):FireServer(entry.Id)
 			else
-				confirmDelete = entry.Id
+				confirmDelete = "p" .. entry.Id
 				del.Text = "Sicher?"
 			end
 		end)
 	end
 end
 
-Tabs.Shop = function()
-	panelTitle.Text = "Spitzhacken-Shop"
-	local _, currentIndex = Config.GetPickaxe(Data.Pickaxe)
-	infoText(0, "Bessere Spitzhacke = mehr Schaden pro Klick!", COLORS.Yellow, 26)
-	for i, pick in ipairs(Config.Pickaxes) do
-		local r = row(i, 54)
-		label({ Size = UDim2.new(0.5, 0, 0, 28), Position = UDim2.new(0, 12, 0, 2), Text = pick.Name, TextXAlignment = Enum.TextXAlignment.Left, MaxText = 24, Parent = r })
-		label({ Size = UDim2.new(0.5, 0, 0, 20), Position = UDim2.new(0, 12, 0, 30), Text = "Power " .. Config.FormatNumber(pick.Power) .. " | Preis " .. Config.FormatNumber(pick.Price), TextColor3 = Color3.fromRGB(200, 200, 200), TextXAlignment = Enum.TextXAlignment.Left, MaxText = 16, Parent = r })
-		if i == currentIndex then
-			button({ Size = UDim2.new(0.3, 0, 0, 40), Position = UDim2.new(0.68, 0, 0, 7), Text = "Ausgeruestet", BackgroundColor3 = COLORS.Gray, Parent = r })
-		elseif i < currentIndex then
-			button({ Size = UDim2.new(0.3, 0, 0, 40), Position = UDim2.new(0.68, 0, 0, 7), Text = "Schlechter", BackgroundColor3 = COLORS.Gray, Parent = r })
+Tabs.Schwerter = function()
+	panelTitle.Text = "Schwerter"
+	infoText("Schwerter machen Schaden an Monstern UND Kristallen. Seltene gibt es nur als Monster-Beute!", COLORS.Yellow, 44)
+
+	infoText("Deine Schwerter (" .. countTable(Data.Swords) .. "/" .. Config.MaxSwords .. ")", COLORS.White, 28)
+	local list = {}
+	for id, item in pairs(Data.Swords) do
+		local s = Config.GetSword(item.Name)
+		if s then
+			table.insert(list, { Id = id, Sword = s })
+		end
+	end
+	table.sort(list, function(a, b)
+		return a.Sword.Damage > b.Sword.Damage
+	end)
+	for _, entry in ipairs(list) do
+		local s = entry.Sword
+		local color = Config.Rarities[s.Rarity].Color
+		local r = row(54)
+		new("Frame", { Size = UDim2.new(0, 8, 1, -12), Position = UDim2.new(0, 6, 0, 6), BackgroundColor3 = s.Color, Parent = r }, { corner(4) })
+		label({ Size = UDim2.new(0.44, 0, 0, 28), Position = UDim2.new(0, 22, 0, 2), Text = s.Name, TextColor3 = color, TextXAlignment = Enum.TextXAlignment.Left, MaxText = 24, Parent = r })
+		label({ Size = UDim2.new(0.44, 0, 0, 20), Position = UDim2.new(0, 22, 0, 30), Text = s.Rarity .. " | Schaden " .. Config.FormatNumber(s.Damage), TextColor3 = Color3.fromRGB(200, 200, 200), TextXAlignment = Enum.TextXAlignment.Left, MaxText = 16, Parent = r })
+		if Data.EquippedSword == entry.Id then
+			button({ Size = UDim2.new(0.25, 0, 0, 40), Position = UDim2.new(0.5, 0, 0, 7), Text = "In der Hand", BackgroundColor3 = COLORS.Gray, Parent = r })
 		else
-			local canBuy = Data.Crystals >= pick.Price
+			button({ Size = UDim2.new(0.25, 0, 0, 40), Position = UDim2.new(0.5, 0, 0, 7), Text = "Nehmen", BackgroundColor3 = COLORS.Green, Parent = r }, function()
+				R("EquipSword"):FireServer(entry.Id)
+			end)
+		end
+		local del
+		del = button({ Size = UDim2.new(0.2, 0, 0, 40), Position = UDim2.new(0.78, 0, 0, 7), Text = "Loeschen", BackgroundColor3 = COLORS.Red, Parent = r }, function()
+			if confirmDelete == "s" .. entry.Id then
+				confirmDelete = nil
+				R("DeleteSword"):FireServer(entry.Id)
+			else
+				confirmDelete = "s" .. entry.Id
+				del.Text = "Sicher?"
+			end
+		end)
+	end
+
+	infoText("Schwert-Shop", COLORS.White, 30)
+	for _, s in ipairs(Config.Swords) do
+		if s.Price and s.Price > 0 then
+			local r = row(54)
+			label({ Size = UDim2.new(0.6, 0, 0, 28), Position = UDim2.new(0, 12, 0, 2), Text = s.Name, TextColor3 = Config.Rarities[s.Rarity].Color, TextXAlignment = Enum.TextXAlignment.Left, MaxText = 24, Parent = r })
+			label({ Size = UDim2.new(0.6, 0, 0, 20), Position = UDim2.new(0, 12, 0, 30), Text = "Schaden " .. Config.FormatNumber(s.Damage) .. " | Preis " .. Config.FormatNumber(s.Price), TextColor3 = Color3.fromRGB(200, 200, 200), TextXAlignment = Enum.TextXAlignment.Left, MaxText = 16, Parent = r })
+			local canBuy = Data.Crystals >= s.Price
 			button({ Size = UDim2.new(0.3, 0, 0, 40), Position = UDim2.new(0.68, 0, 0, 7), Text = "Kaufen", BackgroundColor3 = canBuy and COLORS.Green or COLORS.Red, Parent = r }, function()
-				R("BuyPickaxe"):FireServer(pick.Name)
+				R("BuySword"):FireServer(s.Name)
 			end)
 		end
 	end
@@ -430,14 +583,14 @@ end
 
 Tabs.Welten = function()
 	panelTitle.Text = "Welten"
-	infoText(0, "Neue Welten = bessere Kristalle und bessere Eier!", COLORS.Yellow, 26)
+	infoText("Neue Welten = staerkere Monster, bessere Kristalle, Eier und Truhen!", COLORS.Yellow, 40)
 	for i, zone in ipairs(Config.Zones) do
-		local r = row(i, 54)
+		local r = row(58)
 		r.BackgroundColor3 = zone.Ground:Lerp(Color3.new(0, 0, 0), 0.55)
-		label({ Size = UDim2.new(0.55, 0, 0, 28), Position = UDim2.new(0, 12, 0, 2), Text = zone.Name, TextXAlignment = Enum.TextXAlignment.Left, MaxText = 24, Parent = r })
-		label({ Size = UDim2.new(0.55, 0, 0, 20), Position = UDim2.new(0, 12, 0, 30), Text = "Ei: " .. zone.Egg .. " | Kristalle: " .. table.concat(zone.Crystals, ", "), TextColor3 = Color3.fromRGB(210, 210, 210), TextXAlignment = Enum.TextXAlignment.Left, MaxText = 14, Parent = r })
+		label({ Size = UDim2.new(0.6, 0, 0, 28), Position = UDim2.new(0, 12, 0, 2), Text = zone.Name, TextXAlignment = Enum.TextXAlignment.Left, MaxText = 24, Parent = r })
+		label({ Size = UDim2.new(0.6, 0, 0, 22), Position = UDim2.new(0, 12, 0, 32), Text = "Monster: " .. table.concat(zone.Monsters, ", ") .. " | Boss: " .. zone.Boss, TextColor3 = Color3.fromRGB(210, 210, 210), TextXAlignment = Enum.TextXAlignment.Left, MaxText = 14, Parent = r })
 		if Data.Zones[zone.Name] then
-			button({ Size = UDim2.new(0.3, 0, 0, 40), Position = UDim2.new(0.68, 0, 0, 7), Text = "Teleport", BackgroundColor3 = COLORS.Blue, Parent = r }, function()
+			button({ Size = UDim2.new(0.3, 0, 0, 40), Position = UDim2.new(0.68, 0, 0, 9), Text = "Teleport", BackgroundColor3 = COLORS.Blue, Parent = r }, function()
 				R("Teleport"):FireServer(zone.Name)
 				panel.Visible = false
 				CurrentTab = nil
@@ -445,10 +598,10 @@ Tabs.Welten = function()
 		else
 			local prev = Config.Zones[i - 1]
 			if prev and not Data.Zones[prev.Name] then
-				button({ Size = UDim2.new(0.3, 0, 0, 40), Position = UDim2.new(0.68, 0, 0, 7), Text = "Gesperrt", BackgroundColor3 = COLORS.Gray, Parent = r })
+				button({ Size = UDim2.new(0.3, 0, 0, 40), Position = UDim2.new(0.68, 0, 0, 9), Text = "Gesperrt", BackgroundColor3 = COLORS.Gray, Parent = r })
 			else
 				local canBuy = Data.Crystals >= zone.Price
-				button({ Size = UDim2.new(0.3, 0, 0, 40), Position = UDim2.new(0.68, 0, 0, 7), Text = "Kaufen: " .. Config.FormatNumber(zone.Price), BackgroundColor3 = canBuy and COLORS.Green or COLORS.Red, Parent = r }, function()
+				button({ Size = UDim2.new(0.3, 0, 0, 40), Position = UDim2.new(0.68, 0, 0, 9), Text = "Kaufen: " .. Config.FormatNumber(zone.Price), BackgroundColor3 = canBuy and COLORS.Green or COLORS.Red, Parent = r }, function()
 					R("UnlockZone"):FireServer(zone.Name)
 				end)
 			end
@@ -460,39 +613,22 @@ Tabs.Rebirth = function()
 	panelTitle.Text = "Rebirth"
 	local cost = Config.GetRebirthCost(Data.Rebirths)
 	local nextMult = 1 + (Data.Rebirths + 1) * Config.RebirthBonus
-	infoText(0, "Rebirths: " .. Data.Rebirths, COLORS.Yellow, 34)
-	infoText(1, "Bei einem Rebirth verlierst du deine Kristalle, Welten und Spitzhacke. Deine PETS BEHAELTST DU!", COLORS.White, 60)
-	infoText(2, "Danach bekommst du fuer immer x" .. nextMult .. " Kristalle!", Color3.fromRGB(150, 255, 150), 30)
-	infoText(3, "Kosten: " .. Config.FormatNumber(cost) .. " Kristalle", Color3.fromRGB(150, 230, 255), 30)
-	local canBuy = Data.Crystals >= cost
-	button({ Size = UDim2.new(1, -10, 0, 50), Text = "REBIRTH!", BackgroundColor3 = canBuy and COLORS.Yellow or COLORS.Gray, LayoutOrder = 4, MaxText = 30, Parent = content }, function()
+	infoText("Rebirths: " .. Data.Rebirths .. "   |   Monster besiegt: " .. Config.FormatNumber(Data.Kills or 0), COLORS.Yellow, 34)
+	infoText("Bei einem Rebirth verlierst du deine Kristalle und Welten. Deine PETS und SCHWERTER BEHAELTST DU!", COLORS.White, 60)
+	infoText("Danach bekommst du fuer immer x" .. nextMult .. " Kristalle!", Color3.fromRGB(150, 255, 150), 30)
+	infoText("Kosten: " .. Config.FormatNumber(cost) .. " Kristalle", Color3.fromRGB(150, 230, 255), 30)
+	bigButton("REBIRTH!", Data.Crystals >= cost and COLORS.Yellow or COLORS.Gray, function()
 		R("Rebirth"):FireServer()
 	end)
 end
 
-local function otherPlayers()
-	local list = {}
-	for _, p in ipairs(Players:GetPlayers()) do
-		if p ~= player then
-			table.insert(list, p)
-		end
-	end
-	return list
-end
-
 Tabs.Party = function()
 	panelTitle.Text = "Party"
-	local order = 0
-	local function nextOrder()
-		order = order + 1
-		return order
-	end
-	infoText(nextOrder(), "In einer Party bekommt ihr alle +" .. math.floor(Config.PartyBonus * 100) .. "% Kristalle!", COLORS.Yellow, 26)
-
+	infoText("In einer Party bekommt ihr alle +" .. math.floor(Config.PartyBonus * 100) .. "% Kristalle! Bosse besiegt ihr zusammen viel schneller.", COLORS.Yellow, 44)
 	if PartyInfo.InParty then
-		infoText(nextOrder(), "Deine Party (Leader: " .. PartyInfo.Leader .. ")", COLORS.White, 28)
+		infoText("Deine Party (Leader: " .. PartyInfo.Leader .. ")", COLORS.White, 28)
 		for _, name in ipairs(PartyInfo.Members) do
-			local r = row(nextOrder(), 46)
+			local r = row(46)
 			label({ Size = UDim2.new(0.6, 0, 1, 0), Position = UDim2.new(0, 12, 0, 0), Text = name, TextXAlignment = Enum.TextXAlignment.Left, MaxText = 22, Parent = r })
 			if name ~= player.Name then
 				button({ Size = UDim2.new(0.3, 0, 0, 34), Position = UDim2.new(0.68, 0, 0, 6), Text = "Hinteleportieren", BackgroundColor3 = COLORS.Blue, Parent = r }, function()
@@ -500,20 +636,19 @@ Tabs.Party = function()
 				end)
 			end
 		end
-		button({ Size = UDim2.new(1, -10, 0, 40), Text = "Party verlassen", BackgroundColor3 = COLORS.Red, LayoutOrder = nextOrder(), Parent = content }, function()
+		bigButton("Party verlassen", COLORS.Red, function()
 			R("PartyLeave"):FireServer()
 		end)
 	else
-		infoText(nextOrder(), "Du bist in keiner Party. Lade jemanden ein!", COLORS.White, 26)
+		infoText("Du bist in keiner Party. Du kannst auch alleine spielen!", COLORS.White, 26)
 	end
-
-	infoText(nextOrder(), "Spieler einladen:", COLORS.White, 28)
+	infoText("Spieler einladen:", COLORS.White, 28)
 	local others = otherPlayers()
 	if #others == 0 then
-		infoText(nextOrder(), "Keine anderen Spieler auf dem Server.", Color3.fromRGB(180, 180, 180), 26)
+		infoText("Keine anderen Spieler auf dem Server.", Color3.fromRGB(180, 180, 180), 26)
 	end
 	for _, p in ipairs(others) do
-		local r = row(nextOrder(), 46)
+		local r = row(46)
 		label({ Size = UDim2.new(0.6, 0, 1, 0), Position = UDim2.new(0, 12, 0, 0), Text = p.Name, TextXAlignment = Enum.TextXAlignment.Left, MaxText = 22, Parent = r })
 		button({ Size = UDim2.new(0.3, 0, 0, 34), Position = UDim2.new(0.68, 0, 0, 6), Text = "Einladen", BackgroundColor3 = COLORS.Green, Parent = r }, function()
 			R("PartyInvite"):FireServer(p)
@@ -523,13 +658,13 @@ end
 
 Tabs.Trade = function()
 	panelTitle.Text = "Trading"
-	infoText(0, "Waehle einen Spieler, um Pets zu tauschen.", COLORS.Yellow, 26)
+	infoText("Tausche Pets und Schwerter mit anderen Spielern!", COLORS.Yellow, 26)
 	local others = otherPlayers()
 	if #others == 0 then
-		infoText(1, "Keine anderen Spieler auf dem Server.", Color3.fromRGB(180, 180, 180), 26)
+		infoText("Keine anderen Spieler auf dem Server.", Color3.fromRGB(180, 180, 180), 26)
 	end
-	for i, p in ipairs(others) do
-		local r = row(i + 1, 46)
+	for _, p in ipairs(others) do
+		local r = row(46)
 		label({ Size = UDim2.new(0.6, 0, 1, 0), Position = UDim2.new(0, 12, 0, 0), Text = p.Name, TextXAlignment = Enum.TextXAlignment.Left, MaxText = 22, Parent = r })
 		button({ Size = UDim2.new(0.3, 0, 0, 34), Position = UDim2.new(0.68, 0, 0, 6), Text = "Trade anfragen", BackgroundColor3 = COLORS.Blue, Parent = r }, function()
 			R("TradeRequest"):FireServer(p)
@@ -537,12 +672,94 @@ Tabs.Trade = function()
 	end
 end
 
-local function renderTab()
+local function admin(action, arg)
+	R("Admin"):FireServer(action, arg)
+end
+
+Tabs.Admin = function()
+	panelTitle.Text = "ADMIN-MENUE"
+	infoText("ADMIN ABUSE", COLORS.Pink, 32)
+	infoText("1. Ankuendigen (mit Countdown)  2. Es startet automatisch!", COLORS.White, 26)
+	buttonRow({
+		{ "In 30 Sek", COLORS.Pink, function() admin("Announce", 30) end },
+		{ "In 1 Min", COLORS.Pink, function() admin("Announce", 60) end },
+		{ "In 5 Min", COLORS.Pink, function() admin("Announce", 300) end },
+	})
+	buttonRow({
+		{ "JETZT STARTEN", COLORS.Green, function() admin("Start") end },
+		{ "Beenden", COLORS.Red, function() admin("Stop") end },
+	})
+
+	infoText("Riesen-Nachricht an alle", COLORS.Yellow, 28)
+	local msgRow = new("Frame", { Size = UDim2.new(1, -10, 0, 44), BackgroundTransparency = 1, LayoutOrder = nextOrder(), Parent = content })
+	local box = new("TextBox", {
+		Size = UDim2.new(0.72, -6, 1, 0),
+		BackgroundColor3 = Color3.fromRGB(240, 240, 250),
+		TextColor3 = Color3.new(0, 0, 0),
+		PlaceholderText = "Schreib hier deine Nachricht...",
+		Text = "",
+		ClearTextOnFocus = false,
+		Font = Enum.Font.FredokaOne,
+		TextScaled = true,
+		Parent = msgRow,
+	}, { corner(8) })
+	new("UITextSizeConstraint", { MaxTextSize = 22, Parent = box })
+	button({ Size = UDim2.new(0.28, 0, 1, 0), Position = UDim2.new(0.72, 0, 0, 0), Text = "Senden", BackgroundColor3 = COLORS.Blue, Parent = msgRow }, function()
+		if #box.Text > 0 then
+			admin("Message", box.Text)
+			box.Text = ""
+		end
+	end)
+
+	infoText("Spawnen (in deiner Welt)", COLORS.Yellow, 28)
+	buttonRow({
+		{ "Kristall-Regen", Color3.fromRGB(80, 180, 255), function() admin("CrystalRain") end },
+		{ "Goldtruhen", Color3.fromRGB(220, 170, 30), function() admin("ChestRain") end },
+	})
+	buttonRow({
+		{ "Riesenkristall", Color3.fromRGB(120, 200, 255), function() admin("Giant") end },
+		{ "ADMIN-TITAN", COLORS.Red, function() admin("MegaBoss") end },
+	})
+
+	infoText("Boosts fuer alle", COLORS.Yellow, 28)
+	buttonRow({
+		{ "x2", COLORS.Green, function() admin("Boost", 2) end },
+		{ "x5", COLORS.Green, function() admin("Boost", 5) end },
+		{ "x10", COLORS.Green, function() admin("Boost", 10) end },
+		{ "Aus (x1)", COLORS.Gray, function() admin("Boost", 1) end },
+	})
+	buttonRow({
+		{ "Mond-Schwerkraft", Color3.fromRGB(150, 120, 255), function() admin("LowGravity") end },
+		{ "Super-Speed", Color3.fromRGB(255, 140, 60), function() admin("Speed") end },
+		{ "Alle zu mir", COLORS.Blue, function() admin("TeleportAll") end },
+	})
+
+	infoText("Geschenke fuer ALLE", COLORS.Yellow, 28)
+	local petButtons = {}
+	for _, p in ipairs(Config.AdminPets) do
+		table.insert(petButtons, { p.Name, COLORS.Pink, function() admin("GivePet", p.Name) end })
+	end
+	buttonRow(petButtons)
+	buttonRow({
+		{ "Admin-Klinge", COLORS.Pink, function() admin("GiveSword", "Admin-Klinge") end },
+		{ "Drachenklinge", Color3.fromRGB(255, 60, 120), function() admin("GiveSword", "Drachenklinge") end },
+	})
+	buttonRow({
+		{ "+10K Kristalle", Color3.fromRGB(80, 180, 255), function() admin("GiveCrystals", 10000) end },
+		{ "+1M Kristalle", Color3.fromRGB(80, 180, 255), function() admin("GiveCrystals", 1000000) end },
+	})
+end
+
+local function renderTab(force)
 	if not CurrentTab or not Data then
+		return
+	end
+	if StaticTabs[CurrentTab] and not force then
 		return
 	end
 	local pos = content.CanvasPosition
 	clearContent()
+	orderCounter = 0
 	Tabs[CurrentTab]()
 	content.CanvasPosition = pos
 end
@@ -557,29 +774,32 @@ local function openTab(name)
 	confirmDelete = nil
 	panel.Visible = true
 	content.CanvasPosition = Vector2.new(0, 0)
-	renderTab()
+	renderTab(true)
 end
 
--- Menue-Buttons erstellen
 local menuButtons = {
-	{ "Pets", "Pets", Color3.fromRGB(255, 120, 180) },
-	{ "Shop", "Shop", Color3.fromRGB(255, 170, 60) },
-	{ "Welten", "Welten", Color3.fromRGB(80, 200, 120) },
-	{ "Rebirth", "Rebirth", COLORS.Yellow },
-	{ "Party", "Party", Color3.fromRGB(120, 160, 255) },
-	{ "Trade", "Trade", Color3.fromRGB(180, 110, 255) },
+	{ "Pets", Color3.fromRGB(255, 120, 180) },
+	{ "Schwerter", Color3.fromRGB(255, 170, 60) },
+	{ "Welten", Color3.fromRGB(80, 200, 120) },
+	{ "Rebirth", COLORS.Yellow },
+	{ "Party", Color3.fromRGB(120, 160, 255) },
+	{ "Trade", Color3.fromRGB(180, 110, 255) },
 }
 for i, info in ipairs(menuButtons) do
-	button({ Size = UDim2.new(1, 0, 0, 48), Text = info[2], BackgroundColor3 = info[3], LayoutOrder = i, MaxText = 26, Parent = menu }, function()
+	button({ Size = UDim2.new(1, 0, 0, 44), Text = info[1], BackgroundColor3 = info[2], LayoutOrder = i, MaxText = 24, Parent = menu }, function()
 		openTab(info[1])
 	end)
 end
 
 local autoButton
-autoButton = button({ Size = UDim2.new(1, 0, 0, 48), Text = "Auto: AUS", BackgroundColor3 = COLORS.Gray, LayoutOrder = 99, MaxText = 22, Parent = menu }, function()
-	AutoMine = not AutoMine
-	autoButton.Text = AutoMine and "Auto: AN" or "Auto: AUS"
-	autoButton.BackgroundColor3 = AutoMine and COLORS.Green or COLORS.Gray
+autoButton = button({ Size = UDim2.new(1, 0, 0, 44), Text = "Auto: AUS", BackgroundColor3 = COLORS.Gray, LayoutOrder = 50, MaxText = 22, Parent = menu }, function()
+	AutoAttack = not AutoAttack
+	autoButton.Text = AutoAttack and "Auto: AN" or "Auto: AUS"
+	autoButton.BackgroundColor3 = AutoAttack and COLORS.Green or COLORS.Gray
+end)
+
+local adminButton = button({ Size = UDim2.new(1, 0, 0, 50), Text = "ADMIN", BackgroundColor3 = COLORS.Pink, LayoutOrder = 99, MaxText = 26, Visible = false, Parent = menu }, function()
+	openTab("Admin")
 end)
 
 Players.PlayerAdded:Connect(function()
@@ -598,8 +818,8 @@ end)
 --  TRADE-FENSTER
 -- ============================================================
 local tradeFrame = new("Frame", {
-	Size = UDim2.new(0, 620, 0, 420),
-	Position = UDim2.new(0.5, -310, 0.5, -200),
+	Size = UDim2.new(0, 640, 0, 430),
+	Position = UDim2.new(0.5, -320, 0.5, -205),
 	BackgroundColor3 = COLORS.Panel,
 	Visible = false,
 	ZIndex = 5,
@@ -609,9 +829,9 @@ local tradeFrame = new("Frame", {
 local tradeTitle = label({ Size = UDim2.new(1, -20, 0, 40), Position = UDim2.new(0, 10, 0, 6), Text = "Trade", ZIndex = 6, MaxText = 30, Parent = tradeFrame })
 
 local function tradeColumn(x, title)
-	label({ Size = UDim2.new(0.31, 0, 0, 26), Position = UDim2.new(x, 0, 0, 48), Text = title, ZIndex = 6, MaxText = 20, Parent = tradeFrame })
-	local sf = new("ScrollingFrame", {
-		Size = UDim2.new(0.31, 0, 0, 260),
+	label({ Size = UDim2.new(0.31, 0, 0, 26), Position = UDim2.new(x, 0, 0, 48), Text = title, ZIndex = 6, MaxText = 18, Parent = tradeFrame })
+	return new("ScrollingFrame", {
+		Size = UDim2.new(0.31, 0, 0, 270),
 		Position = UDim2.new(x, 0, 0, 78),
 		BackgroundColor3 = COLORS.Panel2,
 		BorderSizePixel = 0,
@@ -621,14 +841,13 @@ local function tradeColumn(x, title)
 		ZIndex = 6,
 		Parent = tradeFrame,
 	}, { corner(10), new("UIListLayout", { Padding = UDim.new(0, 4), SortOrder = Enum.SortOrder.LayoutOrder }) })
-	return sf
 end
 
-local invColumn = tradeColumn(0.02, "Deine Pets (klicken)")
+local invColumn = tradeColumn(0.02, "Dein Inventar (klicken)")
 local myColumn = tradeColumn(0.345, "Dein Angebot")
 local theirColumn = tradeColumn(0.67, "Sein Angebot")
 
-local tradeStatus = label({ Size = UDim2.new(0.5, 0, 0, 30), Position = UDim2.new(0.02, 0, 1, -72), Text = "", TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 6, MaxText = 18, Parent = tradeFrame })
+local tradeStatus = label({ Size = UDim2.new(0.5, 0, 0, 30), Position = UDim2.new(0.02, 0, 1, -66), Text = "", TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 6, MaxText = 18, Parent = tradeFrame })
 local tradeAcceptBtn = button({ Size = UDim2.new(0.22, 0, 0, 44), Position = UDim2.new(0.53, 0, 1, -56), Text = "Annehmen", BackgroundColor3 = COLORS.Green, ZIndex = 6, Parent = tradeFrame }, function()
 	R("TradeAccept"):FireServer()
 end)
@@ -644,18 +863,19 @@ local function clearColumn(sf)
 	end
 end
 
-local function petButton(parent, pet, order, onClick)
-	local color = Config.Rarities[pet.Rarity].Color
-	local b = button({
+local function itemButton(parent, item, order, onClick)
+	local color = Config.Rarities[item.Rarity].Color
+	local prefix = (item.Kind == "Sword") and "[Schwert] " or ""
+	local stat = (item.Kind == "Sword") and " (Schaden " or " (Power "
+	return button({
 		Size = UDim2.new(1, -8, 0, 36),
-		Text = pet.Name .. " (" .. Config.FormatNumber(pet.Power) .. ")",
-		BackgroundColor3 = color:Lerp(Color3.new(0, 0, 0), 0.4),
+		Text = prefix .. item.Name .. stat .. Config.FormatNumber(item.Power) .. ")",
+		BackgroundColor3 = color:Lerp(Color3.new(0, 0, 0), 0.45),
 		LayoutOrder = order,
 		ZIndex = 7,
-		MaxText = 16,
+		MaxText = 15,
 		Parent = parent,
 	}, onClick)
-	return b
 end
 
 local function renderTrade()
@@ -665,47 +885,74 @@ local function renderTrade()
 	end
 	tradeTitle.Text = "Trade mit " .. TradeState.Partner
 
-	local myIds = {}
-	local offered = {}
-	for _, p in ipairs(TradeState.MyOffer) do
-		table.insert(myIds, p.Id)
-		offered[p.Id] = true
+	local myPets, mySwords, offered = {}, {}, {}
+	for _, item in ipairs(TradeState.MyOffer) do
+		if item.Kind == "Sword" then
+			table.insert(mySwords, item.Id)
+		else
+			table.insert(myPets, item.Id)
+		end
+		offered[item.Kind .. item.Id] = true
 	end
 
+	local function sendOffer(pets, swords)
+		R("TradeSetOffer"):FireServer(pets, swords)
+	end
+
+	-- Inventar
 	clearColumn(invColumn)
 	local list = {}
 	for id, pet in pairs(Data.Pets) do
-		if not offered[id] then
-			table.insert(list, { Id = id, Pet = pet })
+		if not offered["Pet" .. id] then
+			table.insert(list, { Kind = "Pet", Id = id, Name = pet.Name, Rarity = pet.Rarity, Power = pet.Power })
+		end
+	end
+	for id, item in pairs(Data.Swords) do
+		local s = Config.GetSword(item.Name)
+		if s and not offered["Sword" .. id] then
+			table.insert(list, { Kind = "Sword", Id = id, Name = s.Name, Rarity = s.Rarity, Power = s.Damage })
 		end
 	end
 	table.sort(list, function(a, b)
-		return a.Pet.Power > b.Pet.Power
+		if a.Kind ~= b.Kind then
+			return a.Kind == "Pet"
+		end
+		return a.Power > b.Power
 	end)
-	for i, entry in ipairs(list) do
-		petButton(invColumn, entry.Pet, i, function()
-			local newIds = table.clone(myIds)
-			table.insert(newIds, entry.Id)
-			R("TradeSetOffer"):FireServer(newIds)
+	for i, item in ipairs(list) do
+		itemButton(invColumn, item, i, function()
+			local pets, swords = table.clone(myPets), table.clone(mySwords)
+			if item.Kind == "Sword" then
+				table.insert(swords, item.Id)
+			else
+				table.insert(pets, item.Id)
+			end
+			sendOffer(pets, swords)
 		end)
 	end
 
+	-- Mein Angebot (klicken = wieder rausnehmen)
 	clearColumn(myColumn)
-	for i, pet in ipairs(TradeState.MyOffer) do
-		petButton(myColumn, pet, i, function()
-			local newIds = {}
-			for _, id in ipairs(myIds) do
-				if id ~= pet.Id then
-					table.insert(newIds, id)
+	for i, item in ipairs(TradeState.MyOffer) do
+		itemButton(myColumn, item, i, function()
+			local pets, swords = {}, {}
+			for _, id in ipairs(myPets) do
+				if not (item.Kind == "Pet" and id == item.Id) then
+					table.insert(pets, id)
 				end
 			end
-			R("TradeSetOffer"):FireServer(newIds)
+			for _, id in ipairs(mySwords) do
+				if not (item.Kind == "Sword" and id == item.Id) then
+					table.insert(swords, id)
+				end
+			end
+			sendOffer(pets, swords)
 		end)
 	end
 
 	clearColumn(theirColumn)
-	for i, pet in ipairs(TradeState.TheirOffer) do
-		petButton(theirColumn, pet, i, nil)
+	for i, item in ipairs(TradeState.TheirOffer) do
+		itemButton(theirColumn, item, i, nil)
 	end
 
 	local status = ""
@@ -739,14 +986,16 @@ local function updateTopBar()
 		return
 	end
 	crystalLabel.Text = "Kristalle: " .. Config.FormatNumber(Data.Crystals)
-	local pick = Config.GetPickaxe(Data.Pickaxe)
-	bonusLabel.Text = "Bonus x" .. string.format("%.2f", Multiplier) .. "  |  Hacke " .. Config.FormatNumber(pick.Power) .. "  |  Pets " .. Config.FormatNumber(PetPower) .. "/s"
+	bonusLabel.Text = "Bonus x" .. string.format("%.2f", Multiplier) .. "  |  Schwert " .. Config.FormatNumber(SwordDamage) .. "  |  Pets " .. Config.FormatNumber(PetPower) .. "/s"
 end
 
-R("DataUpdate").OnClientEvent:Connect(function(data, mult, petPower)
+R("DataUpdate").OnClientEvent:Connect(function(data, mult, petPower, swordDamage, isAdmin)
 	Data = data
 	Multiplier = mult
 	PetPower = petPower
+	SwordDamage = swordDamage
+	IsAdmin = isAdmin == true
+	adminButton.Visible = IsAdmin
 	updateTopBar()
 	renderTab()
 	renderTrade()
@@ -764,27 +1013,93 @@ R("PartyUpdate").OnClientEvent:Connect(function(info)
 	end
 end)
 
+R("AdminState").OnClientEvent:Connect(function(state)
+	AdminState = state
+end)
+
 -- ============================================================
---  KRISTALLE ABBAUEN (Klicken / Tippen / Auto)
+--  ADMIN-ABUSE-BANNER + REGENBOGEN-HIMMEL
+-- ============================================================
+local colorFx = Instance.new("ColorCorrectionEffect")
+colorFx.Name = "AdminAbuseColors"
+colorFx.Enabled = false
+colorFx.Parent = Lighting
+
+local function formatTime(seconds)
+	seconds = math.max(0, math.floor(seconds))
+	return string.format("%d:%02d", math.floor(seconds / 60), seconds % 60)
+end
+
+RunService.RenderStepped:Connect(function()
+	local now = workspace:GetServerTimeNow()
+	local rainbow = Color3.fromHSV((os.clock() * 0.25) % 1, 0.8, 1)
+	if AdminState.Active then
+		abuseBanner.Visible = true
+		abuseBanner.Text = "ADMIN ABUSE AKTIV!  x" .. tostring(AdminState.Boost) .. " Kristalle  |  noch " .. formatTime(AdminState.EndAt - now)
+		abuseBanner.TextColor3 = rainbow
+		bannerStroke.Color = rainbow
+		colorFx.Enabled = true
+		colorFx.TintColor = Color3.new(1, 1, 1):Lerp(rainbow, 0.15)
+		colorFx.Saturation = 0.3
+	elseif AdminState.Announced then
+		abuseBanner.Visible = true
+		abuseBanner.Text = "ADMIN ABUSE startet in " .. formatTime(AdminState.StartAt - now) .. "!"
+		abuseBanner.TextColor3 = rainbow
+		bannerStroke.Color = rainbow
+		colorFx.Enabled = false
+	else
+		abuseBanner.Visible = false
+		colorFx.Enabled = false
+	end
+	if bigMsgFrame.Visible then
+		bigMsgStroke.Color = rainbow
+		bigMsgText.TextColor3 = Color3.new(1, 1, 1):Lerp(rainbow, 0.5)
+	end
+end)
+
+-- ============================================================
+--  ANGREIFEN (Klicken / Tippen / Auto)
 -- ============================================================
 local function getRoot()
 	local char = player.Character
 	return char and char:FindFirstChild("HumanoidRootPart")
 end
 
-local function tryMine(crystal)
-	if crystal and crystal:GetAttribute("IsCrystal") and crystal:IsDescendantOf(CrystalFolder) then
-		R("Mine"):FireServer(crystal)
-		-- kleiner Wackel-Effekt
-		local s = crystal:FindFirstChild("HPBar")
-		if s then
-			s.Size = s.Size + UDim2.new(0, 6, 0, 3)
+local function findTarget(part)
+	local obj = part
+	while obj and obj ~= workspace do
+		if obj.Parent == TargetFolder then
+			return obj
+		end
+		obj = obj.Parent
+	end
+	return nil
+end
+
+-- kleine Schwung-Animation fuer das Schwert (nur Optik)
+local function swingEffect()
+	local char = player.Character
+	local sword = char and char:FindFirstChild("SwordVisual")
+	if not sword then
+		return
+	end
+	for _, p in ipairs(sword:GetChildren()) do
+		if p:IsA("BasePart") then
+			local old = p.Transparency
+			p.Transparency = 0.5
 			task.delay(0.08, function()
-				if s.Parent then
-					s.Size = s.Size - UDim2.new(0, 6, 0, 3)
+				if p.Parent then
+					p.Transparency = old
 				end
 			end)
 		end
+	end
+end
+
+local function tryAttack(model)
+	if model and model.Parent == TargetFolder then
+		R("Attack"):FireServer(model)
+		swingEffect()
 		return true
 	end
 	return false
@@ -795,28 +1110,29 @@ UserInputService.InputBegan:Connect(function(input, gameProcessed)
 		return
 	end
 	if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-		tryMine(mouse.Target)
+		tryAttack(findTarget(mouse.Target))
 	end
 end)
 
--- Auto-Abbau: baut den naechsten Kristall in der Naehe ab
+-- Auto: greift das naechste Ziel in der Naehe an
 task.spawn(function()
 	while true do
-		task.wait(Config.MineCooldown + 0.05)
-		if AutoMine and Data then
+		task.wait(Config.HitCooldown + 0.05)
+		if AutoAttack and Data then
 			local root = getRoot()
 			if root then
-				local best, bestDist = nil, Config.MineRange
-				for _, c in ipairs(CrystalFolder:GetChildren()) do
-					if Data.Zones[c:GetAttribute("Zone")] then
-						local d = (c.Position - root.Position).Magnitude - c.Size.Y / 2
+				local best, bestDist = nil, Config.HitRange
+				for _, m in ipairs(TargetFolder:GetChildren()) do
+					local main = m.PrimaryPart
+					if main and Data.Zones[m:GetAttribute("Zone")] then
+						local d = (main.Position - root.Position).Magnitude - main.Size.Y / 2
 						if d < bestDist then
-							best, bestDist = c, d
+							best, bestDist = m, d
 						end
 					end
 				end
 				if best then
-					tryMine(best)
+					tryAttack(best)
 				end
 			end
 		end

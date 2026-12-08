@@ -1,21 +1,47 @@
-# 🥚 Pet Expedition Simulator
+# 🥚⚔️ Pet Expedition Simulator
 
-Ein Roblox-Simulator: Baue Kristalle ab, kaufe Eier, schlüpfe Pets, erkunde Welten und spiele mit deinen Freunden in einer Party. Pets kannst du auch tauschen.
+Ein Roblox-Simulator: Bekämpfe Monster und Bosse, baue Kristalle ab, sammle Pets aus Eiern und Truhen, erkunde Welten, spiele mit Freunden in einer Party, tausche Pets und Schwerter, und starte als Admin einen **ADMIN ABUSE**! 👑
+
+**Kinderfreundlich:** Es gibt kein Blut. Besiegte Monster verschwinden in einer Glitzer-Sternchen-Wolke ✨.
 
 ## ✨ Was kann das Spiel?
 
 | Feature | Beschreibung |
 |---|---|
-| 💎 **Kristalle abbauen** | Klicke auf Kristalle, um sie abzubauen. Mit dem **Auto**-Button geht es auch automatisch. |
-| 🥚 **Eier & Pets** | An jedem Eier-Stand kaufst du mit **E** ein Ei. Pets haben die Seltenheiten Normal, Selten, Episch, Legendär und Mythisch. |
-| 🐾 **Pets helfen** | Ausgerüstete Pets (max. 4) fliegen zu Kristallen und bauen sie mit dir ab. |
-| 🌍 **4 Welten** | Wald → Wüste → Eis → Vulkan, jede mit eigenen Kristallen und Eiern. |
-| ⛏️ **Spitzhacken-Shop** | 7 Spitzhacken, jede macht mehr Schaden. |
-| 🔁 **Rebirth** | Du fängst von vorne an, behältst aber deine Pets und bekommst für immer mehr Kristalle. |
-| 👥 **Party** | Lade bis zu 3 Freunde ein. Alle bekommen **+20 % Kristalle** und können sich zueinander teleportieren. |
-| 🤝 **Trading** | Tausche Pets mit anderen. Beide müssen auf „Annehmen“ klicken. |
-| 💠 **Riesenkristall-Event** | Alle 90 Sekunden erscheint ein riesiger Kristall. Jeder, der mithilft, bekommt die Belohnung. |
+| ⚔️ **Monster** | In jeder Welt laufen süße Block-Monster herum und greifen dich an. Klick sie an, um zu kämpfen! |
+| 👑 **Bosse** | Jede Welt hat einen Boss mit Krone. Alle, die mitkämpfen, bekommen Kristalle **und ein Pet aus der Boss-Truhe**. |
+| 🛡️ **Sichere Zone** | Rund um den Spawn (grüner Kreis) können Monster dich nicht angreifen. |
+| 🗡️ **Schwerter** | 10 Schwerter. Manche gibt es im Shop, seltene nur als Monster-Beute. Das Schwert siehst du in deiner Hand. |
+| 🎁 **Truhen** | In den Welten stehen Truhen (Taste **E** gedrückt halten). Darin sind Pets mit besseren Chancen als in Eiern. |
+| 🥚 **Eier** | An jedem Eier-Stand kaufst du mit **E** ein Ei. |
+| 🐾 **Pets** | Bis zu 4 Pets kämpfen und bauen mit dir ab. Seltenheiten: Normal, Selten, Episch, Legendär, Mythisch und **Admin**. |
+| 🌍 **4 Welten** | Wald → Wüste → Eis → Vulkan |
+| 🔁 **Rebirth** | Du fängst neu an, behältst aber Pets und Schwerter und bekommst für immer mehr Kristalle. |
+| 👥 **Party** | Bis zu 4 Spieler bekommen zusammen **+20 % Kristalle** und können sich zueinander teleportieren. |
+| 🤝 **Trading** | Tausche **Pets und Schwerter**. Beide müssen „Annehmen“ klicken. |
+| 💠 **Riesenkristall** | Alle 90 Sekunden erscheint ein riesiger Kristall für alle. |
 | 💾 **Speichern** | Dein Fortschritt wird automatisch gespeichert. |
+
+## 👑 ADMIN ABUSE
+
+Als Admin siehst du links einen pinken **ADMIN**-Knopf. Im Admin-Menü kannst du:
+
+1. **Ankündigen:** „In 30 Sek / 1 Min / 5 Min“. Alle Spieler sehen dann eine **Riesen-Nachricht** und einen **Countdown-Banner**.
+2. Danach **startet der Admin Abuse automatisch**. Du kannst auch sofort auf „JETZT STARTEN“ drücken.
+   - Alle bekommen **x3 Kristalle**, der Himmel leuchtet in Regenbogenfarben 🌈, und ein Timer läuft 10 Minuten.
+3. **Riesen-Nachricht:** Du schreibst einen Text, und er erscheint **riesig auf dem Bildschirm von allen**. Er wird automatisch von Roblox gefiltert, wie es die Roblox-Regeln verlangen.
+4. **Spawnen in deiner Welt:**
+   - 💎 **Kristall-Regen:** 60 bunte Kristalle fallen vom Himmel. Wer durchläuft, bekommt Kristalle.
+   - 🎁 **Goldtruhen:** 10 Goldtruhen mit super Pet-Chancen
+   - 💠 **Riesenkristall** direkt vor dir
+   - 👹 **ADMIN-TITAN:** ein riesiger Boss für alle, der Pets mit mega Chancen gibt
+5. **Boosts für alle:** x2, x5 oder x10 Kristalle, **Mond-Schwerkraft**, **Super-Speed** und **Alle zu mir teleportieren**
+6. **Geschenke für alle:** exklusive Admin-Pets (**Regenbogen-Einhorn**, **Admin-Drache**), **Admin-Klinge**, Drachenklinge und Kristalle
+
+### Wer ist Admin?
+- **Der Besitzer des Spiels**, also du, wenn du es veröffentlichst
+- **In Roblox Studio beim Testen** ist jeder Admin, damit du alles ausprobieren kannst.
+- Willst du weitere Admins? Trage ihre UserId in `Config.Admins` ein. Die UserId steht in der Adresszeile des Roblox-Profils, z. B. `roblox.com/users/123456789/profile`.
 
 ---
 
@@ -23,58 +49,51 @@ Ein Roblox-Simulator: Baue Kristalle ab, kaufe Eier, schlüpfe Pets, erkunde Wel
 
 ### 1. Roblox Studio öffnen
 - Lade **Roblox Studio** herunter (kostenlos): https://create.roblox.com/
-- Öffne es und wähle **„Baseplate“** als neue Vorlage.
+- Öffne es und wähle **„Baseplate“**.
 - Lösche die graue **Baseplate** im **Explorer** (Rechtsklick → Delete). Das Spiel baut seine eigene Welt.
 
-> Wenn du den **Explorer** oder das **Properties**-Fenster nicht siehst: Klicke oben auf **View** und dann auf **Explorer** und **Properties**.
+> Wenn du den Explorer nicht siehst: Klicke oben auf **View** und dann auf **Explorer**.
 
-### 2. Das Skript „Config“ einfügen
-1. Gehe im Explorer zu **ReplicatedStorage**.
-2. Klicke auf das **+** daneben und wähle **ModuleScript**.
-3. Benenne es um in **`Config`** (genau so geschrieben!).
-4. Lösche den Text darin und füge den Inhalt von `src/ReplicatedStorage/Config.lua` ein.
+### 2. „Config“ einfügen
+1. Im Explorer bei **ReplicatedStorage** auf **+** klicken und **ModuleScript** wählen.
+2. Umbenennen in **`Config`** (genau so!).
+3. Den Inhalt von `src/ReplicatedStorage/Config.lua` hineinkopieren.
 
-### 3. Das Server-Skript einfügen
-1. Gehe zu **ServerScriptService**.
-2. Klicke auf **+** und wähle **Script**.
-3. Benenne es um in **`GameServer`**.
-4. Füge den Inhalt von `src/ServerScriptService/GameServer.server.lua` ein.
+### 3. Server-Skript einfügen
+1. Bei **ServerScriptService** auf **+** klicken und **Script** wählen.
+2. Umbenennen in **`GameServer`**.
+3. Den Inhalt von `src/ServerScriptService/GameServer.server.lua` hineinkopieren.
 
-### 4. Das Client-Skript einfügen
-1. Klappe **StarterPlayer** auf und gehe zu **StarterPlayerScripts**.
-2. Klicke auf **+** und wähle **LocalScript**.
-3. Benenne es um in **`GameClient`**.
-4. Füge den Inhalt von `src/StarterPlayerScripts/GameClient.client.lua` ein.
+### 4. Client-Skript einfügen
+1. **StarterPlayer** aufklappen und bei **StarterPlayerScripts** auf **+** klicken, dann **LocalScript** wählen.
+2. Umbenennen in **`GameClient`**.
+3. Den Inhalt von `src/StarterPlayerScripts/GameClient.client.lua` hineinkopieren.
 
 ### 5. Speichern aktivieren
-1. Speichere das Spiel: **File → Publish to Roblox** und gib ihm einen Namen.
-2. Gehe zu **Home → Game Settings → Security**.
-3. Schalte **„Enable Studio Access to API Services“** an.
-
-Ohne diesen Schritt funktioniert das Spiel trotzdem, es speichert dann nur nicht.
+1. **File → Publish to Roblox** wählen und dem Spiel einen Namen geben.
+2. Unter **Home → Game Settings → Security** die Option **„Enable Studio Access to API Services“** anschalten.
 
 ### 6. Spielen! 🎮
-- Klicke oben auf **Play** und probiere alles aus.
-- **Mit Freunden testen:** Unter **Test → Clients and Servers** stellst du „2 Players“ ein und klickst auf **Start**. So kannst du Party und Trading ausprobieren.
-- **Veröffentlichen:** Unter **File → Publish to Roblox** und danach auf create.roblox.com stellst du das Spiel auf **Public**. Dann können deine Freunde mitspielen.
+- Klicke auf **Play**.
+- **Mit Freunden testen:** Unter **Test → Clients and Servers** „2 Players“ einstellen und auf **Start** klicken.
+- **Veröffentlichen:** Auf create.roblox.com das Spiel auf **Public** stellen.
+
+### ❗ Wenn etwas nicht geht
+Öffne **View → Output**. Rote Zeilen sind Fehler. Schick sie mir, dann repariere ich das!
 
 ---
 
-## 🎛️ Selbst etwas ändern
-
-Fast alles steht in **`Config`**. Zum Beispiel:
-- **Neues Pet:** In `Config.Eggs` eine Zeile kopieren und Name, Power und Chance ändern. Die Chancen in einem Ei sollten zusammen 100 ergeben.
-- **Schneller reich werden (zum Testen):** `Config.StartCrystals = 1000000`
-- **Mehr Party-Bonus:** `Config.PartyBonus = 0.5` (das sind +50 %)
-- **Mehr Pets gleichzeitig:** `Config.MaxEquippedPets = 6`
+## 🎛️ Selbst etwas ändern (alles in `Config`)
+- **Zum Testen reich sein:** `Config.StartCrystals = 1000000`
+- **Neues Pet:** In `Config.Eggs` eine Zeile kopieren und ändern.
+- **Neues Monster:** In `Config.Monsters` eine Zeile kopieren und es bei einer Welt unter `Monsters` eintragen.
+- **Admin Abuse länger:** `Config.AdminAbuseDuration = 900` (15 Minuten)
 
 ## 📁 Dateien
-
 ```
 src/
 ├── ReplicatedStorage/Config.lua                  → Einstellungen (ModuleScript "Config")
 ├── ServerScriptService/GameServer.server.lua     → Server (Script "GameServer")
 └── StarterPlayerScripts/GameClient.client.lua    → Bildschirm/Menüs (LocalScript "GameClient")
 ```
-
-Profis können das Projekt auch mit **Rojo** (`default.project.json`) direkt synchronisieren.
+Profis können das Projekt auch mit **Rojo** (`default.project.json`) synchronisieren.

@@ -1,19 +1,21 @@
 -- ============================================================
 --  PET EXPEDITION SIMULATOR - Server
 --  (Script in ServerScriptService, Name: "GameServer")
---  Baut die Welt, speichert Daten, Kristalle, Eier, Pets,
---  Party, Trading, Rebirth und Riesenkristall-Event.
+--  Welt, Speichern, Kristalle, Monster, Bosse, Truhen, Eier,
+--  Pets, Schwerter, Party, Trading, Rebirth und ADMIN ABUSE.
 -- ============================================================
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local DataStoreService = game:GetService("DataStoreService")
 local RunService = game:GetService("RunService")
+local TextService = game:GetService("TextService")
+local Lighting = game:GetService("Lighting")
 
 local Config = require(ReplicatedStorage:WaitForChild("Config"))
 
 -- ============================================================
---  REMOTES (Verbindung zwischen Server und Spieler)
+--  REMOTES
 -- ============================================================
 local Remotes = Instance.new("Folder")
 Remotes.Name = "Remotes"
@@ -22,13 +24,14 @@ Remotes.Parent = ReplicatedStorage
 local RE = {}
 local remoteNames = {
 	-- Spieler -> Server
-	"Mine", "BuyEgg", "EquipPet", "UnequipPet", "DeletePet", "EquipBest",
-	"BuyPickaxe", "UnlockZone", "Teleport", "Rebirth",
+	"Attack", "BuyEgg", "EquipPet", "UnequipPet", "DeletePet", "EquipBest",
+	"BuySword", "EquipSword", "DeleteSword", "UnlockZone", "Teleport", "Rebirth",
 	"PartyInvite", "PartyRespond", "PartyLeave", "PartyTeleport",
 	"TradeRequest", "TradeRespond", "TradeSetOffer", "TradeAccept", "TradeCancel",
+	"Admin",
 	-- Server -> Spieler
 	"DataUpdate", "Notify", "HatchResult", "PartyInviteReceived", "PartyUpdate",
-	"TradeRequestReceived", "TradeUpdate", "MineEffect",
+	"TradeRequestReceived", "TradeUpdate", "HitEffect", "AdminState", "BigMessage",
 }
 for _, name in ipairs(remoteNames) do
 	local e = Instance.new("RemoteEvent")
@@ -36,6 +39,10 @@ for _, name in ipairs(remoteNames) do
 	e.Parent = Remotes
 	RE[name] = e
 end
+
+local RED = Color3.fromRGB(255, 100, 100)
+local GREEN = Color3.fromRGB(100, 255, 150)
+local GRAY = Color3.fromRGB(200, 200, 200)
 
 local function notify(player, text, color)
 	RE.Notify:FireClient(player, text, color)
@@ -50,25 +57,29 @@ end
 -- ============================================================
 local store = nil
 pcall(function()
-	store = DataStoreService:GetDataStore("PetExpedition_v1")
+	store = DataStoreService:GetDataStore("PetExpedition_v2")
 end)
 
 local PlayerData = {}   -- [player] = data
-local Parties = {}      -- [partyId] = { Leader = player, Members = { player, ... } }
+local Parties = {}      -- [partyId] = { Leader = player, Members = { ... } }
 local PlayerParty = {}  -- [player] = partyId
 local nextPartyId = 1
+local Trades = {}       -- [player] = session
 
 local function defaultData()
 	return {
 		Crystals = Config.StartCrystals,
 		Total = 0,
+		Kills = 0,
 		Rebirths = 0,
-		Pets = {},        -- ["1"] = { Name, Rarity, Power }
-		Equipped = {},    -- { "1", "5", ... }
-		Pickaxe = Config.Pickaxes[1].Name,
+		Pets = {},          -- ["1"] = { Name, Rarity, Power }
+		Equipped = {},      -- { "1", "5" }
+		Swords = { ["1"] = { Name = Config.Swords[1].Name } },
+		EquippedSword = "1",
 		Zones = { Wald = true },
-		NextPetId = 1,
+		NextId = 2,
 		EggsHatched = 0,
+		LastZone = "Wald",
 	}
 end
 
@@ -86,12 +97,11 @@ local function loadData(player)
 	end
 	local defaults = defaultData()
 	if not data then
-		data = defaults
-	else
-		for key, value in pairs(defaults) do
-			if data[key] == nil then
-				data[key] = value
-			end
+		return defaults
+	end
+	for key, value in pairs(defaults) do
+		if data[key] == nil then
+			data[key] = value
 		end
 	end
 	return data
@@ -108,6 +118,42 @@ local function saveData(player)
 	if not ok then
 		warn("Speichern fehlgeschlagen fuer " .. player.Name .. ": " .. tostring(err))
 	end
+end
+
+-- ============================================================
+--  ADMIN
+-- ============================================================
+local AdminState = {
+	Announced = false,
+	StartAt = 0,
+	Active = false,
+	EndAt = 0,
+	Boost = 1,
+	LowGravity = false,
+	Speed = false,
+}
+
+local function isAdmin(player)
+	if RunService:IsStudio() then
+		return true
+	end
+	if game.CreatorType == Enum.CreatorType.User and player.UserId == game.CreatorId then
+		return true
+	end
+	if game.CreatorType == Enum.CreatorType.Group then
+		local ok, rank = pcall(function()
+			return player:GetRankInGroup(game.CreatorId)
+		end)
+		if ok and rank == 255 then
+			return true
+		end
+	end
+	for _, id in ipairs(Config.Admins) do
+		if id == player.UserId then
+			return true
+		end
+	end
+	return false
 end
 
 -- ============================================================
@@ -135,7 +181,7 @@ local function getMultiplier(player)
 	if partySize(player) >= 2 then
 		mult = mult * (1 + Config.PartyBonus)
 	end
-	return mult
+	return mult * AdminState.Boost
 end
 
 local function getPetPower(player)
@@ -152,9 +198,22 @@ local function getPetPower(player)
 	return total
 end
 
-local function countPets(data)
+local function getSwordDamage(player)
+	local data = PlayerData[player]
+	if not data or not data.EquippedSword then
+		return 1
+	end
+	local item = data.Swords[data.EquippedSword]
+	if not item then
+		return 1
+	end
+	local sword = Config.GetSword(item.Name)
+	return sword and sword.Damage or 1
+end
+
+local function countTable(t)
 	local n = 0
-	for _ in pairs(data.Pets) do
+	for _ in pairs(t) do
 		n = n + 1
 	end
 	return n
@@ -169,7 +228,14 @@ local function isEquipped(data, id)
 	return false, nil
 end
 
-local refreshPetVisuals -- wird weiter unten definiert
+local function newId(data)
+	local id = tostring(data.NextId)
+	data.NextId = data.NextId + 1
+	return id
+end
+
+local refreshPetVisuals -- weiter unten
+local attachSword       -- weiter unten
 
 local function sendData(player)
 	local data = PlayerData[player]
@@ -181,7 +247,7 @@ local function sendData(player)
 		ls.Kristalle.Value = math.floor(data.Crystals)
 		ls.Rebirths.Value = data.Rebirths
 	end
-	RE.DataUpdate:FireClient(player, data, getMultiplier(player), getPetPower(player))
+	RE.DataUpdate:FireClient(player, data, getMultiplier(player), getPetPower(player), getSwordDamage(player), isAdmin(player))
 end
 
 local function addCrystals(player, amount)
@@ -195,6 +261,71 @@ local function addCrystals(player, amount)
 	return gained
 end
 
+local function givePet(player, petTemplate)
+	local data = PlayerData[player]
+	if not data then
+		return nil
+	end
+	if countTable(data.Pets) >= Config.MaxPets then
+		notify(player, "Dein Pet-Inventar ist voll! Loesche ein paar Pets.", RED)
+		return nil
+	end
+	local id = newId(data)
+	data.Pets[id] = { Name = petTemplate.Name, Rarity = petTemplate.Rarity, Power = petTemplate.Power }
+	if #data.Equipped < Config.MaxEquippedPets then
+		table.insert(data.Equipped, id)
+		refreshPetVisuals(player)
+	end
+	return data.Pets[id]
+end
+
+local function giveSword(player, swordName)
+	local data = PlayerData[player]
+	if not data or not Config.GetSword(swordName) then
+		return false
+	end
+	if countTable(data.Swords) >= Config.MaxSwords then
+		notify(player, "Dein Schwert-Inventar ist voll!", RED)
+		return false
+	end
+	local id = newId(data)
+	data.Swords[id] = { Name = swordName }
+	-- automatisch ausruesten, wenn es besser ist
+	local new = Config.GetSword(swordName)
+	if new.Damage > getSwordDamage(player) then
+		data.EquippedSword = id
+		attachSword(player)
+	end
+	return true
+end
+
+local function rollPet(eggName, luck)
+	local egg = Config.Eggs[eggName]
+	luck = luck or 1
+	local weights, total = {}, 0
+	for i, pet in ipairs(egg.Pets) do
+		local order = Config.Rarities[pet.Rarity].Order
+		local w = pet.Chance * (luck ^ (order - 1))
+		weights[i] = w
+		total = total + w
+	end
+	local roll = math.random() * total
+	local sum = 0
+	for i, pet in ipairs(egg.Pets) do
+		sum = sum + weights[i]
+		if roll <= sum then
+			return pet, math.floor(weights[i] / total * 1000) / 10
+		end
+	end
+	return egg.Pets[1], egg.Pets[1].Chance
+end
+
+local function announceRare(player, pet)
+	if pet.Rarity == "Legendaer" or pet.Rarity == "Mythisch" or pet.Rarity == "Admin" then
+		notifyAll(player.Name .. " hat ein " .. pet.Rarity .. " " .. pet.Name .. " bekommen!", Config.Rarities[pet.Rarity].Color)
+	end
+end
+
 -- ============================================================
 --  WELT BAUEN
 -- ============================================================
@@ -202,13 +333,21 @@ local World = Instance.new("Folder")
 World.Name = "World"
 World.Parent = workspace
 
-local CrystalFolder = Instance.new("Folder")
-CrystalFolder.Name = "Crystals"
-CrystalFolder.Parent = workspace
+local TargetFolder = Instance.new("Folder")
+TargetFolder.Name = "Targets"
+TargetFolder.Parent = workspace
+
+local ChestFolder = Instance.new("Folder")
+ChestFolder.Name = "Chests"
+ChestFolder.Parent = workspace
 
 local PetFolder = Instance.new("Folder")
 PetFolder.Name = "PetVisuals"
 PetFolder.Parent = workspace
+
+local EffectFolder = Instance.new("Folder")
+EffectFolder.Name = "Effects"
+EffectFolder.Parent = workspace
 
 local ZoneCenters = {} -- [zoneName] = Vector3
 
@@ -218,17 +357,31 @@ local function makePart(props)
 	p.TopSurface = Enum.SurfaceType.Smooth
 	p.BottomSurface = Enum.SurfaceType.Smooth
 	for k, v in pairs(props) do
-		p[k] = v
+		if k ~= "Parent" then
+			p[k] = v
+		end
+	end
+	if props.Parent then
+		p.Parent = props.Parent
 	end
 	return p
 end
 
-local function makeBillboard(parent, text, color, offsetY, sizeX)
+local function weldTo(base, part)
+	part.Anchored = false
+	part.Massless = true
+	part.CanCollide = false
+	local w = Instance.new("WeldConstraint")
+	w.Part0 = base
+	w.Part1 = part
+	w.Parent = part
+end
+
+local function makeBillboard(parent, text, color, offsetY, sizeX, sizeY)
 	local bb = Instance.new("BillboardGui")
-	bb.Size = UDim2.new(0, sizeX or 200, 0, 50)
+	bb.Size = UDim2.new(0, sizeX or 200, 0, sizeY or 50)
 	bb.StudsOffset = Vector3.new(0, offsetY or 3, 0)
-	bb.AlwaysOnTop = false
-	bb.MaxDistance = 120
+	bb.MaxDistance = 150
 	bb.Parent = parent
 	local label = Instance.new("TextLabel")
 	label.Name = "Label"
@@ -243,57 +396,63 @@ local function makeBillboard(parent, text, color, offsetY, sizeX)
 	return bb
 end
 
-local function buildTree(parent, pos, zone)
-	local style = zone.Name
-	if style == "Wueste" then
-		-- Kaktus
+local function zoneAt(position)
+	for name, center in pairs(ZoneCenters) do
+		local d = position - center
+		if math.abs(d.X) <= Config.ZoneSize / 2 + 5 and math.abs(d.Z) <= Config.ZoneSize / 2 + 5 then
+			return name
+		end
+	end
+	return nil
+end
+
+local function spawnPoint(zoneName)
+	return ZoneCenters[zoneName] + Vector3.new(0, 0, 20)
+end
+
+local function buildDecor(parent, pos, zone)
+	if zone.Name == "Wueste" then
 		makePart({ Size = Vector3.new(2, 10, 2), Position = pos + Vector3.new(0, 5, 0), Color = zone.Decor, Material = Enum.Material.Grass, Parent = parent })
 		makePart({ Size = Vector3.new(4, 1.5, 1.5), Position = pos + Vector3.new(1.5, 6, 0), Color = zone.Decor, Material = Enum.Material.Grass, Parent = parent })
 		makePart({ Size = Vector3.new(1.5, 3, 1.5), Position = pos + Vector3.new(3, 7.5, 0), Color = zone.Decor, Material = Enum.Material.Grass, Parent = parent })
-	elseif style == "Vulkan" then
-		-- Lavasaeule
+	elseif zone.Name == "Vulkan" then
 		makePart({ Size = Vector3.new(4, 12, 4), Position = pos + Vector3.new(0, 6, 0), Color = Color3.fromRGB(40, 30, 30), Material = Enum.Material.Basalt, Parent = parent })
 		makePart({ Size = Vector3.new(4.2, 1, 4.2), Position = pos + Vector3.new(0, 12, 0), Color = zone.Decor, Material = Enum.Material.Neon, Parent = parent })
 	else
-		-- Baum (im Eis: verschneit)
 		makePart({ Size = Vector3.new(2, 10, 2), Position = pos + Vector3.new(0, 5, 0), Color = Color3.fromRGB(110, 75, 40), Material = Enum.Material.Wood, Parent = parent })
 		makePart({ Shape = Enum.PartType.Ball, Size = Vector3.new(9, 9, 9), Position = pos + Vector3.new(0, 12, 0), Color = zone.Decor, Material = Enum.Material.Grass, Parent = parent })
 	end
 end
 
+local EggPrompts = {}
+
 local function buildEggStand(parent, center, zone)
 	local egg = Config.Eggs[zone.Egg]
-	local standPos = center + Vector3.new(0, 0, -30)
-
-	makePart({ Name = "EggStand", Size = Vector3.new(14, 2, 14), Position = standPos + Vector3.new(0, 1, 0), Color = Color3.fromRGB(80, 60, 120), Material = Enum.Material.SmoothPlastic, Parent = parent })
-
+	local standPos = center + Vector3.new(-18, 0, 10)
+	makePart({ Name = "EggStand", Size = Vector3.new(12, 2, 12), Position = standPos + Vector3.new(0, 1, 0), Color = Color3.fromRGB(80, 60, 120), Parent = parent })
 	local eggPart = makePart({
 		Name = zone.Egg,
 		Shape = Enum.PartType.Ball,
 		Size = Vector3.new(6, 6, 6),
 		Position = standPos + Vector3.new(0, 6, 0),
 		Color = egg.Color,
-		Material = Enum.Material.SmoothPlastic,
 		Parent = parent,
 	})
 	local mesh = Instance.new("SpecialMesh")
 	mesh.MeshType = Enum.MeshType.Sphere
 	mesh.Scale = Vector3.new(1, 1.3, 1)
 	mesh.Parent = eggPart
-
 	makeBillboard(eggPart, zone.Egg .. "\n" .. Config.FormatNumber(egg.Price) .. " Kristalle", Color3.new(1, 1, 1), 6, 220)
 
 	local prompt = Instance.new("ProximityPrompt")
 	prompt.ActionText = "Ei kaufen"
 	prompt.ObjectText = zone.Egg .. " (" .. Config.FormatNumber(egg.Price) .. ")"
-	prompt.KeyboardKeyCode = Enum.KeyCode.E
 	prompt.HoldDuration = 0
 	prompt.MaxActivationDistance = 14
 	prompt.RequiresLineOfSight = false
 	prompt.Parent = eggPart
-	prompt:SetAttribute("EggName", zone.Egg)
+	EggPrompts[prompt] = zone.Egg
 
-	-- Ei dreht sich langsam
 	task.spawn(function()
 		local base = eggPart.CFrame
 		local t = 0
@@ -302,11 +461,7 @@ local function buildEggStand(parent, center, zone)
 			eggPart.CFrame = base * CFrame.new(0, math.sin(t * 2) * 0.5, 0) * CFrame.Angles(0, t, 0)
 		end
 	end)
-
-	return prompt
 end
-
-local EggPrompts = {}
 
 local function buildZone(zone, index)
 	local center = Vector3.new((index - 1) * Config.ZoneSpacing, 0, 0)
@@ -325,11 +480,9 @@ local function buildZone(zone, index)
 	elseif zone.Name == "Vulkan" then
 		mat = Enum.Material.Basalt
 	end
-
 	makePart({ Name = "Ground", Size = Vector3.new(size, 4, size), Position = center - Vector3.new(0, 2, 0), Color = zone.Ground, Material = mat, Parent = folder })
 
-	-- Unsichtbare Waende, damit niemand runterfaellt
-	local h = 40
+	local h = 60
 	local walls = {
 		{ Vector3.new(size, h, 2), Vector3.new(0, h / 2, size / 2) },
 		{ Vector3.new(size, h, 2), Vector3.new(0, h / 2, -size / 2) },
@@ -337,123 +490,108 @@ local function buildZone(zone, index)
 		{ Vector3.new(2, h, size), Vector3.new(-size / 2, h / 2, 0) },
 	}
 	for _, w in ipairs(walls) do
-		makePart({ Name = "Wall", Size = w[1], Position = center + w[2], Transparency = 1, Parent = folder })
-	end
-	-- Sichtbarer Rand
-	for _, w in ipairs(walls) do
+		makePart({ Name = "Wall", Size = w[1], Position = center + w[2], Transparency = 1, CanQuery = false, Parent = folder })
 		makePart({ Name = "Border", Size = Vector3.new(w[1].X, 2, w[1].Z), Position = center + Vector3.new(w[2].X, 1, w[2].Z), Color = zone.Decor, Material = Enum.Material.Neon, Parent = folder })
 	end
 
-	-- Spawnpunkt
-	local spawn
 	if index == 1 then
-		spawn = Instance.new("SpawnLocation")
+		local spawn = Instance.new("SpawnLocation")
 		spawn.Name = "Spawn"
 		spawn.Anchored = true
 		spawn.Size = Vector3.new(12, 1, 12)
-		spawn.Position = center + Vector3.new(0, 0.5, 20)
+		spawn.Position = spawnPoint(zone.Name) + Vector3.new(0, 0.5, 0)
 		spawn.Color = Color3.fromRGB(255, 255, 255)
 		spawn.Material = Enum.Material.Neon
 		spawn.Duration = 0
 		spawn.Parent = folder
 	else
-		spawn = makePart({ Name = "TeleportPad", Size = Vector3.new(12, 1, 12), Position = center + Vector3.new(0, 0.5, 20), Color = zone.Decor, Material = Enum.Material.Neon, Parent = folder })
+		makePart({ Name = "Pad", Size = Vector3.new(12, 1, 12), Position = spawnPoint(zone.Name) + Vector3.new(0, 0.5, 0), Color = zone.Decor, Material = Enum.Material.Neon, Parent = folder })
 	end
 
-	-- Schild mit Weltname
-	local sign = makePart({ Name = "Sign", Size = Vector3.new(16, 6, 1), Position = center + Vector3.new(0, 10, 40), Color = Color3.fromRGB(40, 40, 60), Parent = folder })
-	makeBillboard(sign, "Welt: " .. zone.Name, Color3.fromRGB(255, 255, 255), 0, 300)
+	-- Sichere Zone (Kreis)
+	makePart({
+		Name = "SafeZone",
+		Shape = Enum.PartType.Cylinder,
+		Size = Vector3.new(0.2, Config.SafeZoneRadius * 2, Config.SafeZoneRadius * 2),
+		CFrame = CFrame.new(spawnPoint(zone.Name) + Vector3.new(0, 0.05, 0)) * CFrame.Angles(0, 0, math.rad(90)),
+		Color = Color3.fromRGB(120, 255, 160),
+		Transparency = 0.6,
+		Material = Enum.Material.Neon,
+		CanCollide = false,
+		CanQuery = false,
+		Parent = folder,
+	})
 
-	-- Deko
+	local sign = makePart({ Name = "Sign", Size = Vector3.new(16, 6, 1), Position = center + Vector3.new(0, 10, 45), Color = Color3.fromRGB(40, 40, 60), Parent = folder })
+	makeBillboard(sign, "Welt: " .. zone.Name .. "\n(Sichere Zone)", Color3.new(1, 1, 1), 0, 300, 70)
+
 	local rng = Random.new(index * 1000)
 	for _ = 1, 22 do
 		local x = rng:NextNumber(-size / 2 + 8, size / 2 - 8)
 		local z = rng:NextNumber(-size / 2 + 8, size / 2 - 8)
-		if math.abs(x) > 25 or math.abs(z) > 50 then
-			buildTree(folder, center + Vector3.new(x, 0, z), zone)
+		if (Vector3.new(x, 0, z) - Vector3.new(0, 0, 20)).Magnitude > Config.SafeZoneRadius + 10 then
+			buildDecor(folder, center + Vector3.new(x, 0, z), zone)
 		end
 	end
 
-	-- Eier-Stand
-	local prompt = buildEggStand(folder, center, zone)
-	EggPrompts[prompt] = zone.Egg
+	buildEggStand(folder, center, zone)
 end
 
 for index, zone in ipairs(Config.Zones) do
 	buildZone(zone, index)
 end
 
--- Beleuchtung etwas schoener
-local Lighting = game:GetService("Lighting")
 Lighting.ClockTime = 14
 Lighting.Brightness = 2
 Lighting.OutdoorAmbient = Color3.fromRGB(140, 140, 160)
 
--- ============================================================
---  KRISTALLE
--- ============================================================
-local CrystalHitBy = {} -- [crystalPart] = { [player] = true }
-
-local function updateCrystalBar(crystal)
-	local bb = crystal:FindFirstChild("HPBar")
-	if not bb then
-		return
+local function randomZonePosition(zoneName, margin)
+	local center = ZoneCenters[zoneName]
+	local half = Config.ZoneSize / 2 - (margin or 12)
+	for _ = 1, 30 do
+		local offset = Vector3.new(math.random(-half, half), 0, math.random(-half, half))
+		if (offset - Vector3.new(0, 0, 20)).Magnitude > Config.SafeZoneRadius + 8 then
+			return center + offset
+		end
 	end
-	local hp = crystal:GetAttribute("HP")
-	local maxHp = crystal:GetAttribute("MaxHP")
-	local fill = bb.Back.Fill
-	fill.Size = UDim2.new(math.clamp(hp / maxHp, 0, 1), 0, 1, 0)
-	bb.Back.Text.Text = Config.FormatNumber(hp) .. " / " .. Config.FormatNumber(maxHp)
+	return center + Vector3.new(half, 0, -half)
 end
 
-local function createCrystal(zoneName, crystalType, position, isGiant)
-	local info = Config.Crystals[crystalType]
-	local zone = Config.GetZone(zoneName)
-	local size = info.Size
-	local hp = info.HP
-	local reward = info.Reward
-	local color = info.Color
-	if isGiant then
-		size = 14
-		reward = zone.GiantReward
-		hp = reward * 3
-		color = Color3.fromRGB(255, 255, 255)
-	end
+-- ============================================================
+--  EFFEKTE (kein Blut! Nur Sterne und Glitzer)
+-- ============================================================
+local function poofEffect(position, color, big)
+	local p = makePart({ Size = Vector3.new(1, 1, 1), Position = position, Transparency = 1, CanCollide = false, CanQuery = false, Parent = EffectFolder })
+	local emitter = Instance.new("ParticleEmitter")
+	emitter.Texture = "rbxasset://textures/particles/sparkles_main.dds"
+	emitter.Color = ColorSequence.new(color or Color3.new(1, 1, 1), Color3.new(1, 1, 1))
+	emitter.Size = NumberSequence.new(big and 3 or 1.5, 0)
+	emitter.Lifetime = NumberRange.new(0.6, 1.2)
+	emitter.Speed = NumberRange.new(big and 25 or 12, big and 40 or 20)
+	emitter.SpreadAngle = Vector2.new(180, 180)
+	emitter.LightEmission = 1
+	emitter.Enabled = false
+	emitter.Parent = p
+	emitter:Emit(big and 120 or 35)
+	task.delay(2, function()
+		p:Destroy()
+	end)
+end
 
-	local crystal = makePart({
-		Name = isGiant and "Riesenkristall" or crystalType,
-		Size = Vector3.new(size * 0.7, size * 1.3, size * 0.7),
-		CFrame = CFrame.new(position + Vector3.new(0, size * 0.6, 0)) * CFrame.Angles(math.rad(10), math.rad(math.random(0, 360)), math.rad(8)),
-		Color = color,
-		Material = isGiant and Enum.Material.Glass or Enum.Material.Neon,
-		Transparency = isGiant and 0.2 or 0,
-		Parent = CrystalFolder,
-	})
-	crystal:SetAttribute("IsCrystal", true)
-	crystal:SetAttribute("Zone", zoneName)
-	crystal:SetAttribute("Type", crystalType)
-	crystal:SetAttribute("HP", hp)
-	crystal:SetAttribute("MaxHP", hp)
-	crystal:SetAttribute("Reward", reward)
-	crystal:SetAttribute("Giant", isGiant == true)
+-- ============================================================
+--  ZIELE: KRISTALLE, MONSTER, BOSSE
+--  Alle Ziele sind Models in workspace.Targets mit Attributen.
+-- ============================================================
+local HitBy = {}     -- [model] = { [player] = true }
+local LastHit = {}   -- [model] = { [player] = os.clock() } fuer Monster-Angriffe
 
-	if isGiant then
-		local light = Instance.new("PointLight")
-		light.Range = 30
-		light.Brightness = 3
-		light.Color = Color3.fromRGB(200, 240, 255)
-		light.Parent = crystal
-		local sparkles = Instance.new("Sparkles")
-		sparkles.Parent = crystal
-	end
-
-	-- Lebensbalken
+local function addHPBar(main, width, height, offsetY, color)
 	local bb = Instance.new("BillboardGui")
 	bb.Name = "HPBar"
-	bb.Size = UDim2.new(0, isGiant and 260 or 110, 0, isGiant and 40 or 22)
-	bb.StudsOffset = Vector3.new(0, size * 0.9 + 1, 0)
-	bb.MaxDistance = isGiant and 250 or 70
-	bb.Parent = crystal
+	bb.Size = UDim2.new(0, width, 0, height)
+	bb.StudsOffset = Vector3.new(0, offsetY, 0)
+	bb.MaxDistance = width > 150 and 300 or 80
+	bb.Parent = main
 
 	local back = Instance.new("Frame")
 	back.Name = "Back"
@@ -465,12 +603,12 @@ local function createCrystal(zoneName, crystalType, position, isGiant)
 	local fill = Instance.new("Frame")
 	fill.Name = "Fill"
 	fill.Size = UDim2.new(1, 0, 1, 0)
-	fill.BackgroundColor3 = isGiant and Color3.fromRGB(120, 220, 255) or Color3.fromRGB(90, 230, 120)
+	fill.BackgroundColor3 = color
 	fill.Parent = back
 	Instance.new("UICorner", fill).CornerRadius = UDim.new(0, 6)
 
 	local txt = Instance.new("TextLabel")
-	txt.Name = "Text"
+	txt.Name = "Amount"
 	txt.Size = UDim2.new(1, 0, 1, 0)
 	txt.BackgroundTransparency = 1
 	txt.TextColor3 = Color3.new(1, 1, 1)
@@ -479,130 +617,476 @@ local function createCrystal(zoneName, crystalType, position, isGiant)
 	txt.TextScaled = true
 	txt.ZIndex = 2
 	txt.Parent = back
-
-	if isGiant then
-		makeBillboard(crystal, "RIESENKRISTALL", Color3.fromRGB(150, 230, 255), size * 0.9 + 4, 300)
-	end
-
-	updateCrystalBar(crystal)
-	CrystalHitBy[crystal] = {}
-	return crystal
 end
 
-local function randomZonePosition(zoneName)
-	local center = ZoneCenters[zoneName]
-	local half = Config.ZoneSize / 2 - 12
-	for _ = 1, 20 do
-		local x = math.random(-half, half)
-		local z = math.random(-half, half)
-		-- nicht auf dem Spawn / Eier-Stand
-		if not (math.abs(x) < 15 and z > -40 and z < 30) then
-			return center + Vector3.new(x, 0, z)
-		end
+local function updateHPBar(model)
+	local main = model.PrimaryPart
+	local bb = main and main:FindFirstChild("HPBar")
+	if not bb then
+		return
 	end
-	return center + Vector3.new(half, 0, half)
+	local hp = model:GetAttribute("HP")
+	local maxHp = model:GetAttribute("MaxHP")
+	bb.Back.Fill.Size = UDim2.new(math.clamp(hp / maxHp, 0, 1), 0, 1, 0)
+	bb.Back.Amount.Text = Config.FormatNumber(hp) .. " / " .. Config.FormatNumber(maxHp)
+end
+
+local function setupTarget(model, main, kind, typeName, zoneName, hp, reward)
+	model.PrimaryPart = main
+	model:SetAttribute("IsTarget", true)
+	model:SetAttribute("Kind", kind)
+	model:SetAttribute("Type", typeName)
+	model:SetAttribute("Zone", zoneName)
+	model:SetAttribute("HP", hp)
+	model:SetAttribute("MaxHP", hp)
+	model:SetAttribute("Reward", reward)
+	HitBy[model] = {}
+	LastHit[model] = {}
+end
+
+-- ---------- Kristalle ----------
+local function createCrystal(zoneName, crystalType, position, isGiant)
+	local info = Config.Crystals[crystalType]
+	local zone = Config.GetZone(zoneName)
+	local size, hp, reward, color = info.Size, info.HP, info.Reward, info.Color
+	if isGiant then
+		size = 14
+		reward = zone.GiantReward
+		hp = reward * 3
+		color = Color3.fromRGB(255, 255, 255)
+	end
+
+	local model = Instance.new("Model")
+	model.Name = isGiant and "Riesenkristall" or crystalType
+	local main = makePart({
+		Name = "Main",
+		Size = Vector3.new(size * 0.7, size * 1.3, size * 0.7),
+		CFrame = CFrame.new(position + Vector3.new(0, size * 0.6, 0)) * CFrame.Angles(math.rad(10), math.rad(math.random(0, 360)), math.rad(8)),
+		Color = color,
+		Material = isGiant and Enum.Material.Glass or Enum.Material.Neon,
+		Transparency = isGiant and 0.2 or 0,
+		Parent = model,
+	})
+	setupTarget(model, main, isGiant and "Giant" or "Crystal", crystalType, zoneName, hp, reward)
+
+	if isGiant then
+		local light = Instance.new("PointLight")
+		light.Range = 30
+		light.Brightness = 3
+		light.Parent = main
+		Instance.new("Sparkles").Parent = main
+		makeBillboard(main, "RIESENKRISTALL", Color3.fromRGB(150, 230, 255), size * 0.9 + 4, 300)
+		addHPBar(main, 260, 40, size * 0.9 + 1, Color3.fromRGB(120, 220, 255))
+	else
+		addHPBar(main, 110, 22, size * 0.9 + 1, Color3.fromRGB(90, 230, 120))
+	end
+	model.Parent = TargetFolder
+	updateHPBar(model)
+	return model
 end
 
 local function spawnRandomCrystal(zone)
-	local types = zone.Crystals
-	-- seltener Kristall-Typ kommt seltener
-	local crystalType = (math.random() < 0.7) and types[1] or types[2]
+	local crystalType = (math.random() < 0.7) and zone.Crystals[1] or zone.Crystals[2]
 	createCrystal(zone.Name, crystalType, randomZonePosition(zone.Name), false)
+end
+
+-- ---------- Monster ----------
+-- Suesse, bunte Monster aus Bloecken (ohne Blut)
+local function createMonster(zoneName, monsterType, position, kind, customInfo)
+	local info = customInfo or (kind == "Boss" and Config.Bosses[monsterType] or Config.Monsters[monsterType])
+	local s = info.Size
+
+	local model = Instance.new("Model")
+	model.Name = monsterType
+	local main = makePart({
+		Name = "Main",
+		Size = Vector3.new(s, s, s),
+		CFrame = CFrame.new(position + Vector3.new(0, s / 2, 0)),
+		Color = info.Color,
+		Material = (kind == "Boss") and Enum.Material.Neon or Enum.Material.SmoothPlastic,
+		CanCollide = false,
+		Parent = model,
+	})
+	local function add(size, offset, color, material, shape)
+		local p = makePart({
+			Size = size,
+			CFrame = main.CFrame * offset,
+			Color = color,
+			Material = material or Enum.Material.SmoothPlastic,
+			Shape = shape or Enum.PartType.Block,
+			Parent = model,
+		})
+		weldTo(main, p)
+		return p
+	end
+	-- Augen (weiss mit schwarzer Pupille)
+	add(Vector3.new(s * 0.25, s * 0.25, 0.2), CFrame.new(-s * 0.22, s * 0.15, -s / 2 - 0.05), Color3.new(1, 1, 1))
+	add(Vector3.new(s * 0.25, s * 0.25, 0.2), CFrame.new(s * 0.22, s * 0.15, -s / 2 - 0.05), Color3.new(1, 1, 1))
+	add(Vector3.new(s * 0.1, s * 0.1, 0.2), CFrame.new(-s * 0.22, s * 0.15, -s / 2 - 0.15), Color3.new(0, 0, 0))
+	add(Vector3.new(s * 0.1, s * 0.1, 0.2), CFrame.new(s * 0.22, s * 0.15, -s / 2 - 0.15), Color3.new(0, 0, 0))
+	-- Hoerner
+	add(Vector3.new(s * 0.15, s * 0.35, s * 0.15), CFrame.new(-s * 0.3, s * 0.65, 0), info.Color:Lerp(Color3.new(0, 0, 0), 0.4))
+	add(Vector3.new(s * 0.15, s * 0.35, s * 0.15), CFrame.new(s * 0.3, s * 0.65, 0), info.Color:Lerp(Color3.new(0, 0, 0), 0.4))
+	-- Fuesse
+	add(Vector3.new(s * 0.3, s * 0.2, s * 0.4), CFrame.new(-s * 0.25, -s * 0.55, 0), info.Color:Lerp(Color3.new(0, 0, 0), 0.3))
+	add(Vector3.new(s * 0.3, s * 0.2, s * 0.4), CFrame.new(s * 0.25, -s * 0.55, 0), info.Color:Lerp(Color3.new(0, 0, 0), 0.3))
+	if kind == "Boss" or kind == "MegaBoss" then
+		-- Krone
+		add(Vector3.new(s * 0.6, s * 0.2, s * 0.6), CFrame.new(0, s * 0.6, 0), Color3.fromRGB(255, 210, 40), Enum.Material.Neon)
+	end
+
+	setupTarget(model, main, kind, monsterType, zoneName, info.HP, info.Reward)
+	model:SetAttribute("Damage", info.Damage)
+	model:SetAttribute("Speed", info.Speed)
+	model:SetAttribute("HomeX", position.X)
+	model:SetAttribute("HomeZ", position.Z)
+	model:SetAttribute("GroundY", position.Y + s / 2)
+
+	local isBig = kind ~= "Monster"
+	local nameColor = isBig and Color3.fromRGB(255, 210, 40) or Color3.new(1, 1, 1)
+	local title = (kind == "MegaBoss") and ("ADMIN-BOSS: " .. monsterType) or (kind == "Boss" and ("BOSS: " .. monsterType) or monsterType)
+	makeBillboard(main, title, nameColor, s * 0.9 + (isBig and 5 or 2.5), isBig and 320 or 140, isBig and 50 or 26)
+	addHPBar(main, isBig and 280 or 110, isBig and 34 or 18, s * 0.9 + (isBig and 2 or 1), isBig and Color3.fromRGB(255, 90, 90) or Color3.fromRGB(255, 120, 120))
+	model.Parent = TargetFolder
+	updateHPBar(model)
+	return model
+end
+
+local function spawnRandomMonster(zone)
+	local monsterType = (math.random() < 0.65) and zone.Monsters[1] or zone.Monsters[2]
+	createMonster(zone.Name, monsterType, randomZonePosition(zone.Name, 20), "Monster")
+end
+
+local function spawnBoss(zone)
+	local pos = ZoneCenters[zone.Name] + Vector3.new(0, 0, -70)
+	createMonster(zone.Name, zone.Boss, pos, "Boss")
+	notifyAll("BOSS " .. zone.Boss .. " ist in der Welt " .. zone.Name .. " aufgetaucht!", Color3.fromRGB(255, 210, 40))
 end
 
 for _, zone in ipairs(Config.Zones) do
 	for _ = 1, Config.CrystalsPerZone do
 		spawnRandomCrystal(zone)
 	end
+	for _ = 1, Config.MonstersPerZone do
+		spawnRandomMonster(zone)
+	end
+	createMonster(zone.Name, zone.Boss, ZoneCenters[zone.Name] + Vector3.new(0, 0, -70), "Boss")
 end
 
-local function breakCrystal(crystal)
-	local hitBy = CrystalHitBy[crystal] or {}
-	CrystalHitBy[crystal] = nil
-	local reward = crystal:GetAttribute("Reward")
-	local zoneName = crystal:GetAttribute("Zone")
-	local isGiant = crystal:GetAttribute("Giant")
+-- ---------- Truhen ----------
+local createChest -- weiter unten
+
+-- ---------- Ziel besiegt ----------
+local function defeatTarget(model)
+	local hitBy = HitBy[model] or {}
+	HitBy[model] = nil
+	LastHit[model] = nil
+	local kind = model:GetAttribute("Kind")
+	local typeName = model:GetAttribute("Type")
+	local zoneName = model:GetAttribute("Zone")
+	local reward = model:GetAttribute("Reward")
+	local zone = Config.GetZone(zoneName)
+	local pos = model.PrimaryPart.Position
+	local isBig = kind ~= "Crystal" and kind ~= "Monster"
+
+	local info = nil
+	if kind == "Monster" then
+		info = Config.Monsters[typeName]
+	elseif kind == "Boss" then
+		info = Config.Bosses[typeName]
+	end
 
 	for player in pairs(hitBy) do
-		if player.Parent == Players and PlayerData[player] then
+		local data = PlayerData[player]
+		if player.Parent == Players and data then
 			local gained = addCrystals(player, reward)
-			RE.MineEffect:FireClient(player, crystal.Position, gained, isGiant)
-			if isGiant then
+			RE.HitEffect:FireClient(player, pos, gained, isBig)
+			if kind == "Monster" or kind == "Boss" or kind == "MegaBoss" then
+				data.Kills = data.Kills + 1
+			end
+			-- Schwert-Beute
+			if info and info.Drops then
+				for _, drop in ipairs(info.Drops) do
+					if math.random() * 100 <= drop.Chance then
+						if giveSword(player, drop.Sword) then
+							notify(player, "BEUTE: " .. drop.Sword .. "!", Color3.fromRGB(255, 210, 40))
+							local sw = Config.GetSword(drop.Sword)
+							if Config.Rarities[sw.Rarity].Order >= 4 then
+								notifyAll(player.Name .. " hat " .. drop.Sword .. " erbeutet!", Config.Rarities[sw.Rarity].Color)
+							end
+						end
+					end
+				end
+			end
+			-- Boss-Truhe: jeder Mitkaempfer bekommt ein Pet
+			if kind == "Boss" or kind == "MegaBoss" then
+				local luck = (kind == "MegaBoss") and 6 or 3
+				local template, chance = rollPet(zone.Egg, luck)
+				local pet = givePet(player, template)
+				if pet then
+					RE.HatchResult:FireClient(player, pet, chance, "Boss-Truhe")
+					announceRare(player, pet)
+				end
+				notify(player, "Boss besiegt! +" .. Config.FormatNumber(gained) .. " Kristalle", Color3.fromRGB(255, 210, 40))
+			elseif kind == "Giant" then
 				notify(player, "Riesenkristall zerstoert! +" .. Config.FormatNumber(gained) .. " Kristalle", Color3.fromRGB(150, 230, 255))
 			end
 			sendData(player)
 		end
 	end
 
-	crystal:Destroy()
+	poofEffect(pos, model.PrimaryPart.Color, isBig)
+	model:Destroy()
 
-	if not isGiant then
+	if kind == "Crystal" then
 		task.delay(3, function()
-			local zone = Config.GetZone(zoneName)
-			if zone then
-				spawnRandomCrystal(zone)
-			end
+			spawnRandomCrystal(zone)
+		end)
+	elseif kind == "Monster" then
+		task.delay(5, function()
+			spawnRandomMonster(zone)
+		end)
+	elseif kind == "Boss" then
+		notifyAll("Boss " .. typeName .. " wurde besiegt! Er kommt in " .. Config.BossRespawn .. " Sekunden wieder.", Color3.fromRGB(255, 210, 40))
+		task.delay(Config.BossRespawn, function()
+			spawnBoss(zone)
 		end)
 	end
 end
 
-local function damageCrystal(crystal, amount, player)
-	if not crystal.Parent or not crystal:GetAttribute("IsCrystal") then
+local function damageTarget(model, amount, player)
+	if not model.Parent or not model:GetAttribute("IsTarget") then
 		return
 	end
-	local hp = crystal:GetAttribute("HP")
+	local hp = model:GetAttribute("HP")
 	if hp <= 0 then
 		return
 	end
-	CrystalHitBy[crystal] = CrystalHitBy[crystal] or {}
-	CrystalHitBy[crystal][player] = true
+	HitBy[model] = HitBy[model] or {}
+	HitBy[model][player] = true
 	hp = hp - amount
-	crystal:SetAttribute("HP", math.max(hp, 0))
-	updateCrystalBar(crystal)
+	model:SetAttribute("HP", math.max(hp, 0))
+	updateHPBar(model)
 	if hp <= 0 then
-		breakCrystal(crystal)
+		defeatTarget(model)
 	end
 end
 
--- Spieler klickt auf Kristall
-local lastMine = {}
-RE.Mine.OnServerEvent:Connect(function(player, crystal)
+-- Spieler schlaegt zu
+local lastAttack = {}
+RE.Attack.OnServerEvent:Connect(function(player, model)
 	local data = PlayerData[player]
-	if not data or typeof(crystal) ~= "Instance" or not crystal:IsDescendantOf(CrystalFolder) then
+	if not data or typeof(model) ~= "Instance" or model.Parent ~= TargetFolder or not model.PrimaryPart then
 		return
 	end
 	local now = os.clock()
-	if lastMine[player] and now - lastMine[player] < Config.MineCooldown then
+	if lastAttack[player] and now - lastAttack[player] < Config.HitCooldown then
 		return
 	end
-	lastMine[player] = now
-
-	local zoneName = crystal:GetAttribute("Zone")
-	if not data.Zones[zoneName] then
+	lastAttack[player] = now
+	if not data.Zones[model:GetAttribute("Zone")] then
+		notify(player, "Schalte diese Welt zuerst frei!", RED)
 		return
 	end
 	local root = getRoot(player)
-	if not root or (root.Position - crystal.Position).Magnitude > Config.MineRange + crystal.Size.Y then
+	if not root then
 		return
 	end
-	local pick = Config.GetPickaxe(data.Pickaxe)
-	damageCrystal(crystal, pick.Power, player)
+	local main = model.PrimaryPart
+	if (root.Position - main.Position).Magnitude > Config.HitRange + main.Size.Magnitude / 2 then
+		return
+	end
+	damageTarget(model, getSwordDamage(player), player)
+end)
+
+-- ============================================================
+--  MONSTER-KI (laufen zu Spielern und schlagen zu)
+-- ============================================================
+local function inSafeZone(position)
+	for name in pairs(ZoneCenters) do
+		local sp = spawnPoint(name)
+		local d = Vector3.new(position.X - sp.X, 0, position.Z - sp.Z).Magnitude
+		if d < Config.SafeZoneRadius then
+			return true
+		end
+	end
+	return false
+end
+
+local lastMonsterAttack = {} -- [model] = os.clock()
+
+task.spawn(function()
+	local dt = 0.1
+	while true do
+		dt = task.wait(0.1)
+		local now = os.clock()
+		for _, model in ipairs(TargetFolder:GetChildren()) do
+			local kind = model:GetAttribute("Kind")
+			local main = model.PrimaryPart
+			if main and (kind == "Monster" or kind == "Boss" or kind == "MegaBoss") then
+				local zoneName = model:GetAttribute("Zone")
+				local aggro = (kind == "Monster") and 35 or 70
+				local reach = main.Size.X / 2 + 4
+				-- naechsten Spieler suchen
+				local targetRoot, bestDist = nil, aggro
+				for _, p in ipairs(Players:GetPlayers()) do
+					local root = getRoot(p)
+					local hum = p.Character and p.Character:FindFirstChildOfClass("Humanoid")
+					if root and hum and hum.Health > 0 and not inSafeZone(root.Position) and zoneAt(root.Position) == zoneName then
+						local d = (root.Position - main.Position).Magnitude
+						if d < bestDist then
+							targetRoot, bestDist = root, d
+						end
+					end
+				end
+
+				local groundY = model:GetAttribute("GroundY")
+				local goal
+				if targetRoot then
+					goal = Vector3.new(targetRoot.Position.X, groundY, targetRoot.Position.Z)
+				else
+					goal = Vector3.new(model:GetAttribute("HomeX"), groundY, model:GetAttribute("HomeZ"))
+				end
+				local flat = Vector3.new(goal.X - main.Position.X, 0, goal.Z - main.Position.Z)
+				local dist = flat.Magnitude
+				local hop = math.abs(math.sin(now * 8)) * 0.6
+				local pos = Vector3.new(main.Position.X, groundY + hop, main.Position.Z)
+				if dist > reach then
+					local step = math.min(model:GetAttribute("Speed") * dt, dist - reach)
+					pos = pos + flat.Unit * step
+					-- nicht in die sichere Zone laufen
+					if inSafeZone(pos) then
+						pos = Vector3.new(main.Position.X, groundY + hop, main.Position.Z)
+					end
+				end
+				if dist > 0.5 then
+					model:PivotTo(CFrame.lookAt(pos, Vector3.new(goal.X, pos.Y, goal.Z)))
+				else
+					model:PivotTo(CFrame.new(pos) * (main.CFrame - main.Position))
+				end
+
+				-- Angreifen
+				if targetRoot and bestDist <= reach + 3 then
+					local last = lastMonsterAttack[model] or 0
+					if now - last > 1.5 then
+						lastMonsterAttack[model] = now
+						local hum = targetRoot.Parent:FindFirstChildOfClass("Humanoid")
+						if hum then
+							hum:TakeDamage(model:GetAttribute("Damage"))
+						end
+					end
+				end
+			end
+		end
+		-- Aufraeumen
+		for model in pairs(lastMonsterAttack) do
+			if not model.Parent then
+				lastMonsterAttack[model] = nil
+			end
+		end
+	end
+end)
+
+-- ============================================================
+--  TRUHEN (geben Pets!)
+-- ============================================================
+createChest = function(zoneName, position, golden)
+	local zone = Config.GetZone(zoneName)
+	local model = Instance.new("Model")
+	model.Name = golden and "Goldtruhe" or "Truhe"
+	local woodColor = golden and Color3.fromRGB(255, 200, 40) or Color3.fromRGB(130, 80, 40)
+	local base = makePart({ Name = "Base", Size = Vector3.new(5, 3, 3.5), Position = position + Vector3.new(0, 1.5, 0), Color = woodColor, Material = golden and Enum.Material.Neon or Enum.Material.Wood, Parent = model })
+	local lid = makePart({ Name = "Lid", Size = Vector3.new(5.2, 1.2, 3.7), Position = position + Vector3.new(0, 3.6, 0), Color = woodColor:Lerp(Color3.new(0, 0, 0), 0.2), Material = golden and Enum.Material.Neon or Enum.Material.Wood, Parent = model })
+	makePart({ Name = "Band", Size = Vector3.new(0.6, 4.4, 3.8), Position = position + Vector3.new(0, 2.2, 0), Color = Color3.fromRGB(255, 220, 80), Material = Enum.Material.Metal, Parent = model })
+	makePart({ Name = "Lock", Size = Vector3.new(0.8, 0.8, 0.3), Position = position + Vector3.new(0, 3, -1.95), Color = Color3.fromRGB(255, 240, 150), Material = Enum.Material.Neon, Parent = model })
+	model.PrimaryPart = base
+	model:SetAttribute("Zone", zoneName)
+	model:SetAttribute("Golden", golden == true)
+
+	makeBillboard(lid, golden and "GOLDTRUHE" or "Truhe", golden and Color3.fromRGB(255, 220, 80) or Color3.new(1, 1, 1), 3, 160, 34)
+	local sparkles = Instance.new("Sparkles")
+	sparkles.SparkleColor = golden and Color3.fromRGB(255, 230, 100) or Color3.fromRGB(200, 200, 255)
+	sparkles.Parent = lid
+
+	local prompt = Instance.new("ProximityPrompt")
+	prompt.ActionText = "Oeffnen"
+	prompt.ObjectText = golden and "Goldtruhe" or "Truhe"
+	prompt.HoldDuration = 0.6
+	prompt.MaxActivationDistance = 12
+	prompt.RequiresLineOfSight = false
+	prompt.Parent = base
+
+	prompt.Triggered:Connect(function(player)
+		local data = PlayerData[player]
+		if not data or not model.Parent then
+			return
+		end
+		if not data.Zones[zoneName] then
+			notify(player, "Schalte zuerst die Welt " .. zoneName .. " frei!", RED)
+			return
+		end
+		model.Parent = nil -- sofort weg, damit sie nur einer bekommt
+		local luck = golden and 6 or Config.ChestLuck
+		local template, chance = rollPet(zone.Egg, luck)
+		local pet = givePet(player, template)
+		local gained = addCrystals(player, zone.ChestCrystals * (golden and 5 or 1))
+		RE.HitEffect:FireClient(player, position, gained, golden)
+		if pet then
+			RE.HatchResult:FireClient(player, pet, chance, golden and "Goldtruhe" or "Truhe")
+			announceRare(player, pet)
+		end
+		poofEffect(position + Vector3.new(0, 2, 0), woodColor, golden)
+		model:Destroy()
+		sendData(player)
+	end)
+
+	model.Parent = ChestFolder
+	return model
+end
+
+-- Truhen nachspawnen
+task.spawn(function()
+	while true do
+		for _, zone in ipairs(Config.Zones) do
+			local count = 0
+			for _, c in ipairs(ChestFolder:GetChildren()) do
+				if c:GetAttribute("Zone") == zone.Name and not c:GetAttribute("Golden") then
+					count = count + 1
+				end
+			end
+			if count < Config.ChestsPerZone then
+				createChest(zone.Name, randomZonePosition(zone.Name), false)
+			end
+		end
+		task.wait(Config.ChestRespawn)
+	end
 end)
 
 -- ============================================================
 --  RIESENKRISTALL-EVENT
 -- ============================================================
+local function spawnGiant(zone, position)
+	local giant = createCrystal(zone.Name, zone.Crystals[2], position, true)
+	notifyAll("Ein RIESENKRISTALL ist in der Welt " .. zone.Name .. " erschienen! Holt eure Party!", Color3.fromRGB(150, 230, 255))
+	task.delay(Config.GiantLifetime, function()
+		if giant.Parent then
+			HitBy[giant] = nil
+			giant:Destroy()
+		end
+	end)
+	return giant
+end
+
 task.spawn(function()
 	while true do
 		task.wait(Config.GiantInterval)
 		local existing = false
-		for _, c in ipairs(CrystalFolder:GetChildren()) do
-			if c:GetAttribute("Giant") then
+		for _, m in ipairs(TargetFolder:GetChildren()) do
+			if m:GetAttribute("Kind") == "Giant" then
 				existing = true
 			end
 		end
 		if not existing and #Players:GetPlayers() > 0 then
-			-- Welt auswaehlen, die mindestens ein Spieler offen hat
 			local options = {}
 			for _, zone in ipairs(Config.Zones) do
 				for _, p in ipairs(Players:GetPlayers()) do
@@ -615,35 +1099,27 @@ task.spawn(function()
 			end
 			if #options > 0 then
 				local zone = options[math.random(1, #options)]
-				local pos = ZoneCenters[zone.Name] + Vector3.new(math.random(-50, 50), 0, math.random(-80, -50))
-				local giant = createCrystal(zone.Name, zone.Crystals[2], pos, true)
-				notifyAll("Ein RIESENKRISTALL ist in der Welt " .. zone.Name .. " erschienen! Holt eure Party!", Color3.fromRGB(150, 230, 255))
-				task.delay(Config.GiantLifetime, function()
-					if giant.Parent then
-						CrystalHitBy[giant] = nil
-						giant:Destroy()
-						notifyAll("Der Riesenkristall ist verschwunden...", Color3.fromRGB(200, 200, 200))
-					end
-				end)
+				spawnGiant(zone, ZoneCenters[zone.Name] + Vector3.new(math.random(-60, 60), 0, math.random(-90, -40)))
 			end
 		end
 	end
 end)
 
 -- ============================================================
---  PETS (anzeigen + automatisch abbauen)
+--  PETS (anzeigen + automatisch angreifen)
 -- ============================================================
 local PetModels = {}   -- [player] = { [petId] = part }
-local PetTargets = {}  -- [player] = crystal oder nil
+local PetTargets = {}  -- [player] = model
 
 local function createPetModel(player, pet, id)
 	local rarityColor = Config.Rarities[pet.Rarity].Color
+	local shiny = Config.Rarities[pet.Rarity].Order >= 4
 	local body = makePart({
 		Name = "Pet_" .. id,
 		Shape = Enum.PartType.Ball,
 		Size = Vector3.new(2.2, 2.2, 2.2),
 		Color = rarityColor,
-		Material = (pet.Rarity == "Legendaer" or pet.Rarity == "Mythisch") and Enum.Material.Neon or Enum.Material.SmoothPlastic,
+		Material = shiny and Enum.Material.Neon or Enum.Material.SmoothPlastic,
 		CanCollide = false,
 		CanQuery = false,
 		CanTouch = false,
@@ -653,32 +1129,20 @@ local function createPetModel(player, pet, id)
 	if root then
 		body.CFrame = root.CFrame
 	end
-
-	-- Augen + Ohren (bewegen sich mit dem Koerper)
 	local function attach(size, offset, color, shape)
-		local p = Instance.new("Part")
-		p.Size = size
-		p.Color = color
-		p.Shape = shape or Enum.PartType.Ball
-		p.Material = Enum.Material.SmoothPlastic
-		p.CanCollide = false
-		p.CanQuery = false
-		p.CanTouch = false
-		p.Massless = true
-		p.Anchored = false
-		p.CFrame = body.CFrame * offset
-		p.Parent = body
-		local weld = Instance.new("WeldConstraint")
-		weld.Part0 = body
-		weld.Part1 = p
-		weld.Parent = p
+		local p = makePart({ Size = size, Color = color, Shape = shape or Enum.PartType.Ball, CanQuery = false, CanTouch = false, CFrame = body.CFrame * offset, Parent = body })
+		weldTo(body, p)
 	end
 	attach(Vector3.new(0.45, 0.45, 0.45), CFrame.new(-0.45, 0.3, -0.95), Color3.new(0, 0, 0))
 	attach(Vector3.new(0.45, 0.45, 0.45), CFrame.new(0.45, 0.3, -0.95), Color3.new(0, 0, 0))
 	attach(Vector3.new(0.6, 0.9, 0.3), CFrame.new(-0.6, 1.1, 0), rarityColor, Enum.PartType.Block)
 	attach(Vector3.new(0.6, 0.9, 0.3), CFrame.new(0.6, 1.1, 0), rarityColor, Enum.PartType.Block)
-
-	makeBillboard(body, pet.Name, rarityColor, 2.2, 120).Size = UDim2.new(0, 120, 0, 24)
+	if pet.Rarity == "Admin" then
+		local sp = Instance.new("Sparkles")
+		sp.SparkleColor = rarityColor
+		sp.Parent = body
+	end
+	makeBillboard(body, pet.Name, rarityColor, 2.2, 140, 24)
 	return body
 end
 
@@ -686,7 +1150,6 @@ refreshPetVisuals = function(player)
 	local data = PlayerData[player]
 	PetModels[player] = PetModels[player] or {}
 	local models = PetModels[player]
-	-- alte entfernen
 	for id, part in pairs(models) do
 		if not data or not isEquipped(data, id) then
 			part:Destroy()
@@ -696,7 +1159,6 @@ refreshPetVisuals = function(player)
 	if not data then
 		return
 	end
-	-- neue erstellen
 	for _, id in ipairs(data.Equipped) do
 		if not models[id] and data.Pets[id] then
 			models[id] = createPetModel(player, data.Pets[id], id)
@@ -704,7 +1166,6 @@ refreshPetVisuals = function(player)
 	end
 end
 
--- Pets bewegen (jedes Frame weich hinterher)
 RunService.Heartbeat:Connect(function(dt)
 	local t = os.clock()
 	for player, models in pairs(PetModels) do
@@ -712,7 +1173,7 @@ RunService.Heartbeat:Connect(function(dt)
 		local data = PlayerData[player]
 		if root and data then
 			local target = PetTargets[player]
-			if target and not target.Parent then
+			if target and (not target.Parent or not target.PrimaryPart) then
 				target = nil
 				PetTargets[player] = nil
 			end
@@ -722,10 +1183,11 @@ RunService.Heartbeat:Connect(function(dt)
 				if part then
 					local goal
 					if target then
+						local tp = target.PrimaryPart
 						local angle = (i / count) * math.pi * 2 + t * 2
-						local radius = target.Size.X / 2 + 2.5
-						local pos = target.Position + Vector3.new(math.cos(angle) * radius, -target.Size.Y / 2 + 1.5 + math.abs(math.sin(t * 10 + i)) * 1.2, math.sin(angle) * radius)
-						goal = CFrame.lookAt(pos, target.Position)
+						local radius = tp.Size.X / 2 + 2.5
+						local pos = tp.Position + Vector3.new(math.cos(angle) * radius, -tp.Size.Y / 2 + 1.5 + math.abs(math.sin(t * 10 + i)) * 1.2, math.sin(angle) * radius)
+						goal = CFrame.lookAt(pos, tp.Position)
 					else
 						local side = (i - (count + 1) / 2) * 3.5
 						local pos = (root.CFrame * CFrame.new(side, 0, 6)).Position
@@ -739,25 +1201,24 @@ RunService.Heartbeat:Connect(function(dt)
 	end
 end)
 
--- Pets bauen automatisch Kristalle ab
 task.spawn(function()
 	while true do
-		task.wait(Config.PetMineInterval)
+		task.wait(Config.PetHitInterval)
 		for _, player in ipairs(Players:GetPlayers()) do
 			local data = PlayerData[player]
 			local root = getRoot(player)
 			if data and root and #data.Equipped > 0 then
 				local target = PetTargets[player]
-				if target and (not target.Parent or (target.Position - root.Position).Magnitude > Config.PetMineRange) then
+				if target and (not target.Parent or not target.PrimaryPart or (target.PrimaryPart.Position - root.Position).Magnitude > Config.PetRange) then
 					target = nil
 				end
 				if not target then
-					local best, bestDist = nil, Config.PetMineRange
-					for _, c in ipairs(CrystalFolder:GetChildren()) do
-						if data.Zones[c:GetAttribute("Zone")] then
-							local d = (c.Position - root.Position).Magnitude
+					local best, bestDist = nil, Config.PetRange
+					for _, m in ipairs(TargetFolder:GetChildren()) do
+						if m.PrimaryPart and data.Zones[m:GetAttribute("Zone")] then
+							local d = (m.PrimaryPart.Position - root.Position).Magnitude
 							if d < bestDist then
-								best, bestDist = c, d
+								best, bestDist = m, d
 							end
 						end
 					end
@@ -765,7 +1226,7 @@ task.spawn(function()
 				end
 				PetTargets[player] = target
 				if target then
-					damageCrystal(target, getPetPower(player), player)
+					damageTarget(target, getPetPower(player), player)
 				end
 			end
 		end
@@ -773,21 +1234,58 @@ task.spawn(function()
 end)
 
 -- ============================================================
---  EIER KAUFEN
+--  SCHWERT IN DER HAND
 -- ============================================================
-local function rollPet(eggName)
-	local egg = Config.Eggs[eggName]
-	local roll = math.random() * 100
-	local sum = 0
-	for _, pet in ipairs(egg.Pets) do
-		sum = sum + pet.Chance
-		if roll <= sum then
-			return pet
-		end
+attachSword = function(player)
+	local char = player.Character
+	local data = PlayerData[player]
+	if not char or not data then
+		return
 	end
-	return egg.Pets[1]
+	local old = char:FindFirstChild("SwordVisual")
+	if old then
+		old:Destroy()
+	end
+	local item = data.EquippedSword and data.Swords[data.EquippedSword]
+	if not item then
+		return
+	end
+	local sword = Config.GetSword(item.Name)
+	local hand = char:FindFirstChild("RightHand") or char:FindFirstChild("Right Arm")
+	if not sword or not hand then
+		return
+	end
+	local model = Instance.new("Model")
+	model.Name = "SwordVisual"
+	local grip = hand.CFrame * CFrame.new(0, -hand.Size.Y / 2, 0) * CFrame.Angles(-math.pi / 2, 0, 0)
+	local shiny = Config.Rarities[sword.Rarity].Order >= 3
+	local parts = {
+		{ Vector3.new(0.35, 1.2, 0.35), CFrame.new(0, 0, 0), Color3.fromRGB(70, 45, 25), Enum.Material.Wood },
+		{ Vector3.new(1.4, 0.25, 0.45), CFrame.new(0, 0.7, 0), Color3.fromRGB(255, 210, 60), Enum.Material.Metal },
+		{ Vector3.new(0.35, 3.6, 0.15), CFrame.new(0, 2.6, 0), sword.Color, shiny and Enum.Material.Neon or Enum.Material.Metal },
+	}
+	for _, info in ipairs(parts) do
+		local p = Instance.new("Part")
+		p.Size = info[1]
+		p.CFrame = grip * info[2]
+		p.Color = info[3]
+		p.Material = info[4]
+		p.CanCollide = false
+		p.CanQuery = false
+		p.CanTouch = false
+		p.Massless = true
+		p.Parent = model
+		local w = Instance.new("WeldConstraint")
+		w.Part0 = hand
+		w.Part1 = p
+		w.Parent = p
+	end
+	model.Parent = char
 end
 
+-- ============================================================
+--  EIER
+-- ============================================================
 local lastEgg = {}
 local function buyEgg(player, eggName)
 	local data = PlayerData[player]
@@ -800,44 +1298,26 @@ local function buyEgg(player, eggName)
 		return
 	end
 	lastEgg[player] = now
-
 	if not data.Zones[egg.Zone] then
-		notify(player, "Du musst zuerst die Welt " .. egg.Zone .. " freischalten!", Color3.fromRGB(255, 100, 100))
+		notify(player, "Schalte zuerst die Welt " .. egg.Zone .. " frei!", RED)
 		return
 	end
-	if countPets(data) >= Config.MaxPets then
-		notify(player, "Dein Inventar ist voll! Loesche ein paar Pets.", Color3.fromRGB(255, 100, 100))
+	if countTable(data.Pets) >= Config.MaxPets then
+		notify(player, "Dein Pet-Inventar ist voll!", RED)
 		return
 	end
 	if data.Crystals < egg.Price then
-		notify(player, "Nicht genug Kristalle! Du brauchst " .. Config.FormatNumber(egg.Price) .. ".", Color3.fromRGB(255, 100, 100))
+		notify(player, "Nicht genug Kristalle! Du brauchst " .. Config.FormatNumber(egg.Price) .. ".", RED)
 		return
 	end
-
 	data.Crystals = data.Crystals - egg.Price
-	local template = rollPet(eggName)
-	local id = tostring(data.NextPetId)
-	data.NextPetId = data.NextPetId + 1
-	data.Pets[id] = { Name = template.Name, Rarity = template.Rarity, Power = template.Power }
+	local template, chance = rollPet(eggName, 1)
+	local pet = givePet(player, template)
 	data.EggsHatched = data.EggsHatched + 1
-
-	if #data.Equipped < Config.MaxEquippedPets then
-		table.insert(data.Equipped, id)
-		refreshPetVisuals(player)
-	end
-
-	RE.HatchResult:FireClient(player, data.Pets[id], template.Chance)
-	if template.Rarity == "Legendaer" or template.Rarity == "Mythisch" then
-		notifyAll(player.Name .. " hat ein " .. template.Rarity .. " " .. template.Name .. " geschluepft!", Config.Rarities[template.Rarity].Color)
-	end
+	RE.HatchResult:FireClient(player, pet, chance, eggName)
+	announceRare(player, pet)
 	sendData(player)
 end
-
-RE.BuyEgg.OnServerEvent:Connect(function(player, eggName)
-	if type(eggName) == "string" then
-		buyEgg(player, eggName)
-	end
-end)
 
 for prompt, eggName in pairs(EggPrompts) do
 	prompt.Triggered:Connect(function(player)
@@ -846,18 +1326,28 @@ for prompt, eggName in pairs(EggPrompts) do
 end
 
 -- ============================================================
---  PETS VERWALTEN
+--  PETS & SCHWERTER VERWALTEN
 -- ============================================================
+local function isInTrade(player, kind, id)
+	local s = Trades[player]
+	if not s then
+		return false
+	end
+	for _, offered in ipairs(s.Offer[player][kind]) do
+		if offered == id then
+			return true
+		end
+	end
+	return false
+end
+
 RE.EquipPet.OnServerEvent:Connect(function(player, id)
 	local data = PlayerData[player]
-	if not data or type(id) ~= "string" or not data.Pets[id] then
-		return
-	end
-	if isEquipped(data, id) then
+	if not data or type(id) ~= "string" or not data.Pets[id] or isEquipped(data, id) then
 		return
 	end
 	if #data.Equipped >= Config.MaxEquippedPets then
-		notify(player, "Du kannst nur " .. Config.MaxEquippedPets .. " Pets gleichzeitig ausruesten.", Color3.fromRGB(255, 100, 100))
+		notify(player, "Du kannst nur " .. Config.MaxEquippedPets .. " Pets ausruesten.", RED)
 		return
 	end
 	table.insert(data.Equipped, id)
@@ -878,28 +1368,13 @@ RE.UnequipPet.OnServerEvent:Connect(function(player, id)
 	end
 end)
 
-local Trades = {} -- [player] = session (weiter unten)
-
-local function isInTradeOffer(player, id)
-	local s = Trades[player]
-	if not s then
-		return false
-	end
-	for _, offered in ipairs(s.Offer[player]) do
-		if offered == id then
-			return true
-		end
-	end
-	return false
-end
-
 RE.DeletePet.OnServerEvent:Connect(function(player, id)
 	local data = PlayerData[player]
 	if not data or type(id) ~= "string" or not data.Pets[id] then
 		return
 	end
-	if isInTradeOffer(player, id) then
-		notify(player, "Dieses Pet ist gerade im Trade.", Color3.fromRGB(255, 100, 100))
+	if isInTrade(player, "Pets", id) then
+		notify(player, "Dieses Pet ist gerade im Trade.", RED)
 		return
 	end
 	local eq, index = isEquipped(data, id)
@@ -931,38 +1406,69 @@ RE.EquipBest.OnServerEvent:Connect(function(player)
 	sendData(player)
 end)
 
--- ============================================================
---  SPITZHACKEN, WELTEN, TELEPORT, REBIRTH
--- ============================================================
-RE.BuyPickaxe.OnServerEvent:Connect(function(player, name)
+RE.BuySword.OnServerEvent:Connect(function(player, name)
 	local data = PlayerData[player]
 	if not data or type(name) ~= "string" then
 		return
 	end
-	local pick, index = nil, nil
-	for i, p in ipairs(Config.Pickaxes) do
-		if p.Name == name then
-			pick, index = p, i
-		end
-	end
-	if not pick then
+	local sword = Config.GetSword(name)
+	if not sword or not sword.Price then
 		return
 	end
-	local _, currentIndex = Config.GetPickaxe(data.Pickaxe)
-	if index <= currentIndex then
-		notify(player, "Du hast schon eine bessere Spitzhacke.", Color3.fromRGB(255, 200, 100))
+	if data.Crystals < sword.Price then
+		notify(player, "Nicht genug Kristalle!", RED)
 		return
 	end
-	if data.Crystals < pick.Price then
-		notify(player, "Nicht genug Kristalle!", Color3.fromRGB(255, 100, 100))
-		return
+	data.Crystals = data.Crystals - sword.Price
+	if giveSword(player, name) then
+		notify(player, "Gekauft: " .. name .. "!", GREEN)
+	else
+		data.Crystals = data.Crystals + sword.Price
 	end
-	data.Crystals = data.Crystals - pick.Price
-	data.Pickaxe = pick.Name
-	notify(player, "Neue Spitzhacke: " .. pick.Name .. "!", Color3.fromRGB(100, 255, 150))
 	sendData(player)
 end)
 
+RE.EquipSword.OnServerEvent:Connect(function(player, id)
+	local data = PlayerData[player]
+	if not data or type(id) ~= "string" or not data.Swords[id] then
+		return
+	end
+	data.EquippedSword = id
+	attachSword(player)
+	sendData(player)
+end)
+
+local function equipBestSword(data)
+	local bestId, bestDmg = nil, -1
+	for id, item in pairs(data.Swords) do
+		local s = Config.GetSword(item.Name)
+		if s and s.Damage > bestDmg then
+			bestId, bestDmg = id, s.Damage
+		end
+	end
+	data.EquippedSword = bestId
+end
+
+RE.DeleteSword.OnServerEvent:Connect(function(player, id)
+	local data = PlayerData[player]
+	if not data or type(id) ~= "string" or not data.Swords[id] then
+		return
+	end
+	if isInTrade(player, "Swords", id) then
+		notify(player, "Dieses Schwert ist gerade im Trade.", RED)
+		return
+	end
+	data.Swords[id] = nil
+	if data.EquippedSword == id then
+		equipBestSword(data)
+		attachSword(player)
+	end
+	sendData(player)
+end)
+
+-- ============================================================
+--  WELTEN, TELEPORT, REBIRTH
+-- ============================================================
 local function teleportTo(player, position)
 	local root = getRoot(player)
 	if root then
@@ -981,17 +1487,18 @@ RE.UnlockZone.OnServerEvent:Connect(function(player, zoneName)
 	end
 	local previous = Config.Zones[index - 1]
 	if previous and not data.Zones[previous.Name] then
-		notify(player, "Schalte zuerst " .. previous.Name .. " frei!", Color3.fromRGB(255, 100, 100))
+		notify(player, "Schalte zuerst " .. previous.Name .. " frei!", RED)
 		return
 	end
 	if data.Crystals < zone.Price then
-		notify(player, "Nicht genug Kristalle!", Color3.fromRGB(255, 100, 100))
+		notify(player, "Nicht genug Kristalle!", RED)
 		return
 	end
 	data.Crystals = data.Crystals - zone.Price
 	data.Zones[zoneName] = true
-	notify(player, "Neue Welt freigeschaltet: " .. zoneName .. "!", Color3.fromRGB(100, 255, 150))
-	teleportTo(player, ZoneCenters[zoneName] + Vector3.new(0, 0, 20))
+	data.LastZone = zoneName
+	notify(player, "Neue Welt freigeschaltet: " .. zoneName .. "!", GREEN)
+	teleportTo(player, spawnPoint(zoneName))
 	sendData(player)
 end)
 
@@ -1000,7 +1507,8 @@ RE.Teleport.OnServerEvent:Connect(function(player, zoneName)
 	if not data or type(zoneName) ~= "string" or not data.Zones[zoneName] or not ZoneCenters[zoneName] then
 		return
 	end
-	teleportTo(player, ZoneCenters[zoneName] + Vector3.new(0, 0, 20))
+	data.LastZone = zoneName
+	teleportTo(player, spawnPoint(zoneName))
 end)
 
 RE.Rebirth.OnServerEvent:Connect(function(player)
@@ -1010,23 +1518,23 @@ RE.Rebirth.OnServerEvent:Connect(function(player)
 	end
 	local cost = Config.GetRebirthCost(data.Rebirths)
 	if data.Crystals < cost then
-		notify(player, "Du brauchst " .. Config.FormatNumber(cost) .. " Kristalle fuer einen Rebirth.", Color3.fromRGB(255, 100, 100))
+		notify(player, "Du brauchst " .. Config.FormatNumber(cost) .. " Kristalle fuer einen Rebirth.", RED)
 		return
 	end
 	data.Rebirths = data.Rebirths + 1
 	data.Crystals = 0
 	data.Zones = { Wald = true }
-	data.Pickaxe = Config.Pickaxes[1].Name
-	notify(player, "REBIRTH! Du bekommst jetzt fuer immer x" .. (1 + data.Rebirths * Config.RebirthBonus) .. " Kristalle!", Color3.fromRGB(255, 200, 40))
+	data.LastZone = "Wald"
+	notify(player, "REBIRTH! Ab jetzt x" .. (1 + data.Rebirths * Config.RebirthBonus) .. " Kristalle!", Color3.fromRGB(255, 200, 40))
 	notifyAll(player.Name .. " hat Rebirth " .. data.Rebirths .. " erreicht!", Color3.fromRGB(255, 200, 40))
-	teleportTo(player, ZoneCenters.Wald + Vector3.new(0, 0, 20))
+	teleportTo(player, spawnPoint("Wald"))
 	sendData(player)
 end)
 
 -- ============================================================
 --  PARTY
 -- ============================================================
-local PendingInvites = {} -- [target] = { [inviter] = true }
+local PendingInvites = {}
 
 local function sendPartyUpdate(partyId)
 	local party = Parties[partyId]
@@ -1050,34 +1558,35 @@ local function leaveParty(player)
 	end
 	PlayerParty[player] = nil
 	local party = Parties[id]
-	if party then
-		for i, m in ipairs(party.Members) do
-			if m == player then
-				table.remove(party.Members, i)
-				break
-			end
+	if not party then
+		return
+	end
+	for i, m in ipairs(party.Members) do
+		if m == player then
+			table.remove(party.Members, i)
+			break
 		end
-		if player.Parent == Players then
-			RE.PartyUpdate:FireClient(player, { InParty = false })
-			sendData(player)
+	end
+	if player.Parent == Players then
+		RE.PartyUpdate:FireClient(player, { InParty = false })
+		sendData(player)
+	end
+	if #party.Members <= 1 then
+		for _, m in ipairs(party.Members) do
+			PlayerParty[m] = nil
+			RE.PartyUpdate:FireClient(m, { InParty = false })
+			notify(m, "Die Party wurde aufgeloest.", GRAY)
+			sendData(m)
 		end
-		if #party.Members <= 1 then
-			for _, m in ipairs(party.Members) do
-				PlayerParty[m] = nil
-				RE.PartyUpdate:FireClient(m, { InParty = false })
-				notify(m, "Die Party wurde aufgeloest.", Color3.fromRGB(200, 200, 200))
-				sendData(m)
-			end
-			Parties[id] = nil
-		else
-			if party.Leader == player then
-				party.Leader = party.Members[1]
-			end
-			for _, m in ipairs(party.Members) do
-				notify(m, player.Name .. " hat die Party verlassen.", Color3.fromRGB(200, 200, 200))
-			end
-			sendPartyUpdate(id)
+		Parties[id] = nil
+	else
+		if party.Leader == player then
+			party.Leader = party.Members[1]
 		end
+		for _, m in ipairs(party.Members) do
+			notify(m, player.Name .. " hat die Party verlassen.", GRAY)
+		end
+		sendPartyUpdate(id)
 	end
 end
 
@@ -1086,11 +1595,11 @@ RE.PartyInvite.OnServerEvent:Connect(function(player, target)
 		return
 	end
 	if PlayerParty[target] then
-		notify(player, target.Name .. " ist schon in einer Party.", Color3.fromRGB(255, 100, 100))
+		notify(player, target.Name .. " ist schon in einer Party.", RED)
 		return
 	end
 	if partySize(player) >= Config.MaxPartySize then
-		notify(player, "Deine Party ist voll.", Color3.fromRGB(255, 100, 100))
+		notify(player, "Deine Party ist voll.", RED)
 		return
 	end
 	PendingInvites[target] = PendingInvites[target] or {}
@@ -1110,7 +1619,7 @@ RE.PartyRespond.OnServerEvent:Connect(function(player, inviter, accept)
 	pending[inviter] = nil
 	if not accept then
 		if inviter.Parent == Players then
-			notify(inviter, player.Name .. " hat die Einladung abgelehnt.", Color3.fromRGB(200, 200, 200))
+			notify(inviter, player.Name .. " hat die Einladung abgelehnt.", GRAY)
 		end
 		return
 	end
@@ -1129,13 +1638,13 @@ RE.PartyRespond.OnServerEvent:Connect(function(player, inviter, accept)
 	end
 	local party = Parties[id]
 	if #party.Members >= Config.MaxPartySize then
-		notify(player, "Die Party ist leider voll.", Color3.fromRGB(255, 100, 100))
+		notify(player, "Die Party ist leider voll.", RED)
 		return
 	end
 	table.insert(party.Members, player)
 	PlayerParty[player] = id
 	for _, m in ipairs(party.Members) do
-		notify(m, player.Name .. " ist der Party beigetreten! (+" .. math.floor(Config.PartyBonus * 100) .. "% Kristalle)", Color3.fromRGB(100, 255, 150))
+		notify(m, player.Name .. " ist der Party beigetreten! (+" .. math.floor(Config.PartyBonus * 100) .. "% Kristalle)", GREEN)
 	end
 	sendPartyUpdate(id)
 end)
@@ -1154,33 +1663,35 @@ RE.PartyTeleport.OnServerEvent:Connect(function(player, targetName)
 		return
 	end
 	local targetRoot = getRoot(target)
-	if targetRoot then
-		-- nur in Welten, die man selbst offen hat
-		local data = PlayerData[player]
-		for zoneName, center in pairs(ZoneCenters) do
-			local diff = targetRoot.Position - center
-			if math.abs(diff.X) < Config.ZoneSize / 2 and math.abs(diff.Z) < Config.ZoneSize / 2 then
-				if not data.Zones[zoneName] then
-					notify(player, "Du hast die Welt " .. zoneName .. " noch nicht freigeschaltet.", Color3.fromRGB(255, 100, 100))
-					return
-				end
-			end
+	local data = PlayerData[player]
+	if targetRoot and data then
+		local zoneName = zoneAt(targetRoot.Position)
+		if zoneName and not data.Zones[zoneName] then
+			notify(player, "Du hast die Welt " .. zoneName .. " noch nicht freigeschaltet.", RED)
+			return
 		end
 		teleportTo(player, targetRoot.Position + Vector3.new(3, 0, 3))
 	end
 end)
 
 -- ============================================================
---  TRADING
+--  TRADING (Pets UND Schwerter)
 -- ============================================================
-local PendingTrades = {} -- [target] = { [requester] = true }
+local PendingTrades = {}
 
-local function petListForClient(data, ids)
+local function offerForClient(data, offer)
 	local list = {}
-	for _, id in ipairs(ids) do
+	for _, id in ipairs(offer.Pets) do
 		local pet = data.Pets[id]
 		if pet then
-			table.insert(list, { Id = id, Name = pet.Name, Rarity = pet.Rarity, Power = pet.Power })
+			table.insert(list, { Kind = "Pet", Id = id, Name = pet.Name, Rarity = pet.Rarity, Power = pet.Power })
+		end
+	end
+	for _, id in ipairs(offer.Swords) do
+		local item = data.Swords[id]
+		local sword = item and Config.GetSword(item.Name)
+		if sword then
+			table.insert(list, { Kind = "Sword", Id = id, Name = sword.Name, Rarity = sword.Rarity, Power = sword.Damage })
 		end
 	end
 	return list
@@ -1192,8 +1703,8 @@ local function sendTradeUpdate(session)
 		RE.TradeUpdate:FireClient(p, {
 			Active = true,
 			Partner = other.Name,
-			MyOffer = petListForClient(PlayerData[p], session.Offer[p]),
-			TheirOffer = petListForClient(PlayerData[other], session.Offer[other]),
+			MyOffer = offerForClient(PlayerData[p], session.Offer[p]),
+			TheirOffer = offerForClient(PlayerData[other], session.Offer[other]),
 			MyAccepted = session.Accepted[p] == true,
 			TheirAccepted = session.Accepted[other] == true,
 		})
@@ -1208,7 +1719,7 @@ local function endTrade(session, message)
 		if p.Parent == Players then
 			RE.TradeUpdate:FireClient(p, { Active = false })
 			if message then
-				notify(p, message, Color3.fromRGB(200, 200, 200))
+				notify(p, message, GRAY)
 			end
 		end
 	end
@@ -1221,56 +1732,76 @@ local function executeTrade(session)
 		endTrade(session, "Trade abgebrochen.")
 		return
 	end
+	local oA, oB = session.Offer[A], session.Offer[B]
 	-- alles pruefen
-	for _, side in ipairs({ { A, dA }, { B, dB } }) do
-		for _, id in ipairs(session.Offer[side[1]]) do
+	for _, side in ipairs({ { oA, dA }, { oB, dB } }) do
+		for _, id in ipairs(side[1].Pets) do
 			if not side[2].Pets[id] then
 				endTrade(session, "Trade abgebrochen (Pet fehlt).")
 				return
 			end
 		end
+		for _, id in ipairs(side[1].Swords) do
+			if not side[2].Swords[id] then
+				endTrade(session, "Trade abgebrochen (Schwert fehlt).")
+				return
+			end
+		end
 	end
-	if countPets(dA) - #session.Offer[A] + #session.Offer[B] > Config.MaxPets
-		or countPets(dB) - #session.Offer[B] + #session.Offer[A] > Config.MaxPets then
+	if countTable(dA.Pets) - #oA.Pets + #oB.Pets > Config.MaxPets
+		or countTable(dB.Pets) - #oB.Pets + #oA.Pets > Config.MaxPets
+		or countTable(dA.Swords) - #oA.Swords + #oB.Swords > Config.MaxSwords
+		or countTable(dB.Swords) - #oB.Swords + #oA.Swords > Config.MaxSwords then
 		endTrade(session, "Trade abgebrochen: Ein Inventar ist zu voll.")
 		return
 	end
 
-	local function movePets(fromData, toData, ids)
-		local moved = {}
-		for _, id in ipairs(ids) do
-			table.insert(moved, fromData.Pets[id])
-			fromData.Pets[id] = nil
-			local eq, index = isEquipped(fromData, id)
+	local function takeItems(data, offer)
+		local pets, swords = {}, {}
+		for _, id in ipairs(offer.Pets) do
+			table.insert(pets, data.Pets[id])
+			data.Pets[id] = nil
+			local eq, index = isEquipped(data, id)
 			if eq then
-				table.remove(fromData.Equipped, index)
+				table.remove(data.Equipped, index)
 			end
 		end
-		return moved
+		for _, id in ipairs(offer.Swords) do
+			table.insert(swords, data.Swords[id])
+			data.Swords[id] = nil
+			if data.EquippedSword == id then
+				data.EquippedSword = nil
+			end
+		end
+		return pets, swords
 	end
 
-	local fromA = movePets(dA, dB, session.Offer[A])
-	local fromB = movePets(dB, dA, session.Offer[B])
-
-	local function givePets(data, pets)
+	local function putItems(data, pets, swords)
 		for _, pet in ipairs(pets) do
-			local id = tostring(data.NextPetId)
-			data.NextPetId = data.NextPetId + 1
-			data.Pets[id] = pet
+			data.Pets[newId(data)] = pet
+		end
+		for _, item in ipairs(swords) do
+			data.Swords[newId(data)] = item
+		end
+		if not data.EquippedSword then
+			equipBestSword(data)
 		end
 	end
-	givePets(dB, fromA)
-	givePets(dA, fromB)
+
+	local petsA, swordsA = takeItems(dA, oA)
+	local petsB, swordsB = takeItems(dB, oB)
+	putItems(dB, petsA, swordsA)
+	putItems(dA, petsB, swordsB)
 
 	endTrade(session, nil)
-	notify(A, "Trade mit " .. B.Name .. " erfolgreich!", Color3.fromRGB(100, 255, 150))
-	notify(B, "Trade mit " .. A.Name .. " erfolgreich!", Color3.fromRGB(100, 255, 150))
-	refreshPetVisuals(A)
-	refreshPetVisuals(B)
-	sendData(A)
-	sendData(B)
-	task.spawn(saveData, A)
-	task.spawn(saveData, B)
+	notify(A, "Trade mit " .. B.Name .. " erfolgreich!", GREEN)
+	notify(B, "Trade mit " .. A.Name .. " erfolgreich!", GREEN)
+	for _, p in ipairs({ A, B }) do
+		refreshPetVisuals(p)
+		attachSword(p)
+		sendData(p)
+		task.spawn(saveData, p)
+	end
 end
 
 RE.TradeRequest.OnServerEvent:Connect(function(player, target)
@@ -1278,7 +1809,7 @@ RE.TradeRequest.OnServerEvent:Connect(function(player, target)
 		return
 	end
 	if Trades[player] or Trades[target] then
-		notify(player, "Einer von euch ist schon in einem Trade.", Color3.fromRGB(255, 100, 100))
+		notify(player, "Einer von euch ist schon in einem Trade.", RED)
 		return
 	end
 	PendingTrades[target] = PendingTrades[target] or {}
@@ -1298,18 +1829,18 @@ RE.TradeRespond.OnServerEvent:Connect(function(player, requester, accept)
 	pending[requester] = nil
 	if not accept then
 		if requester.Parent == Players then
-			notify(requester, player.Name .. " hat den Trade abgelehnt.", Color3.fromRGB(200, 200, 200))
+			notify(requester, player.Name .. " hat den Trade abgelehnt.", GRAY)
 		end
 		return
 	end
 	if requester.Parent ~= Players or Trades[player] or Trades[requester] then
-		notify(player, "Trade nicht moeglich.", Color3.fromRGB(255, 100, 100))
+		notify(player, "Trade nicht moeglich.", RED)
 		return
 	end
 	local session = {
 		A = requester,
 		B = player,
-		Offer = { [requester] = {}, [player] = {} },
+		Offer = { [requester] = { Pets = {}, Swords = {} }, [player] = { Pets = {}, Swords = {} } },
 		Accepted = {},
 	}
 	Trades[requester] = session
@@ -1317,20 +1848,29 @@ RE.TradeRespond.OnServerEvent:Connect(function(player, requester, accept)
 	sendTradeUpdate(session)
 end)
 
-RE.TradeSetOffer.OnServerEvent:Connect(function(player, ids)
+RE.TradeSetOffer.OnServerEvent:Connect(function(player, petIds, swordIds)
 	local session = Trades[player]
 	local data = PlayerData[player]
-	if not session or not data or type(ids) ~= "table" then
+	if not session or not data or type(petIds) ~= "table" or type(swordIds) ~= "table" then
 		return
 	end
-	local clean, seen = {}, {}
-	for _, id in ipairs(ids) do
-		if type(id) == "string" and data.Pets[id] and not seen[id] and #clean < Config.MaxTradePets then
-			seen[id] = true
-			table.insert(clean, id)
+	local pets, swords, seen = {}, {}, {}
+	local total = 0
+	for _, id in ipairs(petIds) do
+		if type(id) == "string" and data.Pets[id] and not seen["p" .. id] and total < Config.MaxTradeItems then
+			seen["p" .. id] = true
+			total = total + 1
+			table.insert(pets, id)
 		end
 	end
-	session.Offer[player] = clean
+	for _, id in ipairs(swordIds) do
+		if type(id) == "string" and data.Swords[id] and not seen["s" .. id] and total < Config.MaxTradeItems then
+			seen["s" .. id] = true
+			total = total + 1
+			table.insert(swords, id)
+		end
+	end
+	session.Offer[player] = { Pets = pets, Swords = swords }
 	session.Accepted = {} -- bei Aenderung muessen beide neu bestaetigen
 	sendTradeUpdate(session)
 end)
@@ -1356,8 +1896,304 @@ RE.TradeCancel.OnServerEvent:Connect(function(player)
 end)
 
 -- ============================================================
+--  ADMIN ABUSE
+-- ============================================================
+local function broadcastAdminState()
+	RE.AdminState:FireAllClients(AdminState)
+	for _, p in ipairs(Players:GetPlayers()) do
+		sendData(p)
+	end
+end
+
+local function applyFunStuff(player)
+	local hum = player.Character and player.Character:FindFirstChildOfClass("Humanoid")
+	if hum then
+		hum.WalkSpeed = AdminState.Speed and 45 or 16
+		hum.JumpPower = AdminState.LowGravity and 70 or 50
+	end
+end
+
+local function applyFunStuffAll()
+	workspace.Gravity = AdminState.LowGravity and 60 or 196.2
+	for _, p in ipairs(Players:GetPlayers()) do
+		applyFunStuff(p)
+	end
+end
+
+local abuseRound = 0
+
+local function stopAbuse()
+	AdminState.Active = false
+	AdminState.Announced = false
+	AdminState.Boost = 1
+	AdminState.LowGravity = false
+	AdminState.Speed = false
+	applyFunStuffAll()
+	broadcastAdminState()
+	notifyAll("Admin Abuse ist vorbei! Danke fuers Mitmachen!", Color3.fromRGB(255, 80, 255))
+end
+
+local function startAbuse(admin)
+	abuseRound = abuseRound + 1
+	local round = abuseRound
+	AdminState.Announced = false
+	AdminState.Active = true
+	AdminState.EndAt = workspace:GetServerTimeNow() + Config.AdminAbuseDuration
+	AdminState.Boost = math.max(AdminState.Boost, Config.AdminAbuseBoost)
+	broadcastAdminState()
+	RE.BigMessage:FireAllClients("ADMIN ABUSE STARTET JETZT!", admin and admin.Name or "Admin")
+	task.delay(Config.AdminAbuseDuration, function()
+		if AdminState.Active and abuseRound == round then
+			stopAbuse()
+		end
+	end)
+end
+
+local function adminZone(admin)
+	local root = getRoot(admin)
+	local zoneName = root and zoneAt(root.Position)
+	return Config.GetZone(zoneName or "Wald")
+end
+
+local AdminActions = {}
+
+AdminActions.Announce = function(admin, seconds)
+	seconds = tonumber(seconds) or 60
+	seconds = math.clamp(math.floor(seconds), 10, 1800)
+	if AdminState.Active then
+		notify(admin, "Admin Abuse laeuft schon!", RED)
+		return
+	end
+	abuseRound = abuseRound + 1
+	local round = abuseRound
+	AdminState.Announced = true
+	AdminState.StartAt = workspace:GetServerTimeNow() + seconds
+	broadcastAdminState()
+	RE.BigMessage:FireAllClients("ADMIN ABUSE in " .. seconds .. " Sekunden! Bleibt online!", admin.Name)
+	task.delay(seconds, function()
+		if AdminState.Announced and abuseRound == round then
+			startAbuse(admin)
+		end
+	end)
+end
+
+AdminActions.Start = function(admin)
+	startAbuse(admin)
+end
+
+AdminActions.Stop = function()
+	abuseRound = abuseRound + 1
+	stopAbuse()
+end
+
+AdminActions.Boost = function(admin, amount)
+	amount = tonumber(amount) or 1
+	AdminState.Boost = math.clamp(amount, 1, 100)
+	broadcastAdminState()
+	notifyAll("ADMIN: x" .. AdminState.Boost .. " Kristalle fuer ALLE!", Color3.fromRGB(255, 80, 255))
+end
+
+AdminActions.LowGravity = function()
+	AdminState.LowGravity = not AdminState.LowGravity
+	applyFunStuffAll()
+	broadcastAdminState()
+	notifyAll(AdminState.LowGravity and "ADMIN: Mond-Schwerkraft AN!" or "ADMIN: Schwerkraft wieder normal.", Color3.fromRGB(255, 80, 255))
+end
+
+AdminActions.Speed = function()
+	AdminState.Speed = not AdminState.Speed
+	applyFunStuffAll()
+	broadcastAdminState()
+	notifyAll(AdminState.Speed and "ADMIN: Super-Speed fuer alle!" or "ADMIN: Speed wieder normal.", Color3.fromRGB(255, 80, 255))
+end
+
+AdminActions.CrystalRain = function(admin)
+	local zone = adminZone(admin)
+	local value = Config.Crystals[zone.Crystals[2]].Reward * 4
+	notifyAll("ADMIN: KRISTALL-REGEN in der Welt " .. zone.Name .. "! Lauf durch die Kristalle!", Color3.fromRGB(150, 230, 255))
+	task.spawn(function()
+		for _ = 1, 60 do
+			local pos = randomZonePosition(zone.Name, 15) + Vector3.new(0, 70, 0)
+			local drop = makePart({
+				Name = "KristallDrop",
+				Size = Vector3.new(1.6, 2.6, 1.6),
+				Position = pos,
+				Color = Color3.fromHSV(math.random(), 0.7, 1),
+				Material = Enum.Material.Neon,
+				Anchored = false,
+				CanCollide = true,
+				Parent = EffectFolder,
+			})
+			local taken = false
+			drop.Touched:Connect(function(hit)
+				if taken then
+					return
+				end
+				local p = Players:GetPlayerFromCharacter(hit.Parent)
+				if p and PlayerData[p] then
+					taken = true
+					local gained = addCrystals(p, value)
+					RE.HitEffect:FireClient(p, drop.Position, gained, false)
+					sendData(p)
+					drop:Destroy()
+				end
+			end)
+			task.delay(45, function()
+				if drop.Parent then
+					drop:Destroy()
+				end
+			end)
+			task.wait(0.15)
+		end
+	end)
+end
+
+AdminActions.ChestRain = function(admin)
+	local zone = adminZone(admin)
+	notifyAll("ADMIN: GOLDTRUHEN-REGEN in der Welt " .. zone.Name .. "!", Color3.fromRGB(255, 210, 40))
+	for _ = 1, 10 do
+		createChest(zone.Name, randomZonePosition(zone.Name), true)
+	end
+end
+
+AdminActions.Giant = function(admin)
+	local zone = adminZone(admin)
+	local root = getRoot(admin)
+	local pos = root and Vector3.new(root.Position.X, 0, root.Position.Z) + root.CFrame.LookVector * 25 or ZoneCenters[zone.Name]
+	pos = Vector3.new(pos.X, 0, pos.Z)
+	spawnGiant(zone, pos)
+end
+
+AdminActions.MegaBoss = function(admin)
+	local zone = adminZone(admin)
+	local base = Config.Bosses[zone.Boss]
+	local info = {
+		HP = base.HP * 25,
+		Reward = base.Reward * 10,
+		Damage = base.Damage,
+		Speed = 6,
+		Size = 26,
+		Color = Color3.fromRGB(255, 80, 255),
+	}
+	createMonster(zone.Name, "Admin-Titan", ZoneCenters[zone.Name] + Vector3.new(0, 0, -60), "MegaBoss", info)
+	RE.BigMessage:FireAllClients("ADMIN-TITAN in " .. zone.Name .. "! Alle zusammen angreifen!", admin.Name)
+end
+
+AdminActions.GivePet = function(admin, petName)
+	local template = nil
+	for _, p in ipairs(Config.AdminPets) do
+		if p.Name == petName then
+			template = p
+		end
+	end
+	if not template then
+		return
+	end
+	for _, p in ipairs(Players:GetPlayers()) do
+		local pet = givePet(p, template)
+		if pet then
+			RE.HatchResult:FireClient(p, pet, 100, "Geschenk vom Admin")
+			sendData(p)
+		end
+	end
+	notifyAll("ADMIN hat ALLEN ein " .. petName .. " geschenkt!", Color3.fromRGB(255, 80, 255))
+end
+
+AdminActions.GiveSword = function(admin, swordName)
+	if type(swordName) ~= "string" or not Config.GetSword(swordName) then
+		return
+	end
+	for _, p in ipairs(Players:GetPlayers()) do
+		if giveSword(p, swordName) then
+			sendData(p)
+		end
+	end
+	notifyAll("ADMIN hat ALLEN ein " .. swordName .. " geschenkt!", Color3.fromRGB(255, 80, 255))
+end
+
+AdminActions.GiveCrystals = function(admin, amount)
+	amount = math.clamp(tonumber(amount) or 0, 0, 1e12)
+	for _, p in ipairs(Players:GetPlayers()) do
+		local data = PlayerData[p]
+		if data then
+			data.Crystals = data.Crystals + amount
+			sendData(p)
+		end
+	end
+	notifyAll("ADMIN hat allen " .. Config.FormatNumber(amount) .. " Kristalle geschenkt!", Color3.fromRGB(255, 80, 255))
+end
+
+AdminActions.TeleportAll = function(admin)
+	local root = getRoot(admin)
+	if not root then
+		return
+	end
+	for i, p in ipairs(Players:GetPlayers()) do
+		if p ~= admin then
+			local angle = i * 0.8
+			teleportTo(p, root.Position + Vector3.new(math.cos(angle) * 8, 0, math.sin(angle) * 8))
+		end
+	end
+	notifyAll("ADMIN hat alle zu sich teleportiert!", Color3.fromRGB(255, 80, 255))
+end
+
+AdminActions.Message = function(admin, text)
+	if type(text) ~= "string" then
+		return
+	end
+	text = string.sub(text, 1, 120)
+	if #text == 0 then
+		return
+	end
+	-- Roblox-Regel: Text von Spielern MUSS gefiltert werden
+	local ok, filtered = pcall(function()
+		local result = TextService:FilterStringAsync(text, admin.UserId, Enum.TextFilterContext.PublicChat)
+		return result:GetNonChatStringForBroadcastAsync()
+	end)
+	if ok and filtered then
+		RE.BigMessage:FireAllClients(filtered, admin.Name)
+	else
+		notify(admin, "Nachricht konnte nicht gefiltert werden. Versuch es nochmal.", RED)
+	end
+end
+
+local lastAdminAction = {}
+RE.Admin.OnServerEvent:Connect(function(player, action, arg)
+	if not isAdmin(player) then
+		return
+	end
+	if type(action) ~= "string" or not AdminActions[action] then
+		return
+	end
+	local now = os.clock()
+	if lastAdminAction[player] and now - lastAdminAction[player] < 0.5 then
+		return
+	end
+	lastAdminAction[player] = now
+	AdminActions[action](player, arg)
+end)
+
+-- ============================================================
 --  SPIELER BETRITT / VERLAESST DAS SPIEL
 -- ============================================================
+local function onCharacterAdded(player, char)
+	local data = PlayerData[player]
+	local hum = char:WaitForChild("Humanoid", 10)
+	local root = char:WaitForChild("HumanoidRootPart", 10)
+	if not hum or not root or not data then
+		return
+	end
+	task.wait(0.3)
+	-- in der letzten Welt wieder spawnen
+	if data.LastZone and data.Zones[data.LastZone] and data.LastZone ~= "Wald" then
+		teleportTo(player, spawnPoint(data.LastZone))
+	end
+	refreshPetVisuals(player)
+	attachSword(player)
+	applyFunStuff(player)
+	sendData(player)
+end
+
 local function onPlayerAdded(player)
 	local data = loadData(player)
 	PlayerData[player] = data
@@ -1372,23 +2208,42 @@ local function onPlayerAdded(player)
 	rebirths.Parent = ls
 	ls.Parent = player
 
-	player.CharacterAdded:Connect(function()
-		task.wait(0.5)
-		refreshPetVisuals(player)
-		sendData(player)
+	player.CharacterAdded:Connect(function(char)
+		onCharacterAdded(player, char)
 	end)
 	if player.Character then
-		refreshPetVisuals(player)
+		task.spawn(onCharacterAdded, player, player.Character)
 	end
 
 	sendData(player)
-	notify(player, "Willkommen bei " .. Config.GameName .. "! Klicke auf Kristalle zum Abbauen.", Color3.fromRGB(255, 255, 255))
+	RE.AdminState:FireClient(player, AdminState)
+	notify(player, "Willkommen bei " .. Config.GameName .. "! Klicke auf Kristalle und Monster!", Color3.new(1, 1, 1))
+	if isAdmin(player) then
+		notify(player, "Du bist ADMIN! Klicke links auf den ADMIN-Knopf.", Color3.fromRGB(255, 80, 255))
+	end
 end
 
 Players.PlayerAdded:Connect(onPlayerAdded)
 for _, p in ipairs(Players:GetPlayers()) do
 	task.spawn(onPlayerAdded, p)
 end
+
+-- Welt merken, in der der Spieler gerade ist
+task.spawn(function()
+	while true do
+		task.wait(5)
+		for _, p in ipairs(Players:GetPlayers()) do
+			local data = PlayerData[p]
+			local root = getRoot(p)
+			if data and root then
+				local z = zoneAt(root.Position)
+				if z and data.Zones[z] then
+					data.LastZone = z
+				end
+			end
+		end
+	end
+end)
 
 Players.PlayerRemoving:Connect(function(player)
 	local session = Trades[player]
@@ -1408,14 +2263,14 @@ Players.PlayerRemoving:Connect(function(player)
 	PetModels[player] = nil
 	PetTargets[player] = nil
 	PlayerData[player] = nil
-	lastMine[player] = nil
+	lastAttack[player] = nil
 	lastEgg[player] = nil
-	for crystal, hitBy in pairs(CrystalHitBy) do
+	lastAdminAction[player] = nil
+	for _, hitBy in pairs(HitBy) do
 		hitBy[player] = nil
 	end
 end)
 
--- Automatisch alle 2 Minuten speichern
 task.spawn(function()
 	while true do
 		task.wait(120)
