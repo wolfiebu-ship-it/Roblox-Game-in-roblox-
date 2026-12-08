@@ -8,13 +8,13 @@ Ein Roblox-Simulator: Bekämpfe Monster und Bosse, baue Kristalle ab, sammle Pet
 
 | Feature | Beschreibung |
 |---|---|
-| ⚔️ **Monster** | In jeder Welt laufen süße Block-Monster herum und greifen dich an. Klick sie an, um zu kämpfen! |
+| ⚔️ **Monster** | In jeder Welt laufen **große, krasse Monster** herum: Golems mit leuchtenden Augen, Biester mit Hörnern, Riesen-Skorpione, Feuergeister, böse Schneemänner und ein Vulkandrache mit Flügeln. Sie greifen dich an! |
 | 👑 **Bosse** | Jede Welt hat einen Boss mit Krone. Alle, die mitkämpfen, bekommen Kristalle **und ein Pet aus der Boss-Truhe**. |
 | 🛡️ **Sichere Zone** | Rund um den Spawn (grüner Kreis) können Monster dich nicht angreifen. |
-| 🗡️ **Schwerter** | 10 Schwerter. Manche gibt es im Shop, seltene nur als Monster-Beute. Das Schwert siehst du in deiner Hand. |
+| 🗡️ **Schwerter** | 10 Schwerter. Manche gibt es im Shop, seltene nur als Monster-Beute. Das Schwert ist ein **echtes Werkzeug**: Klicken oder Tippen schwingt es mit Sound und trifft alles **vor dir**. |
 | 🎁 **Truhen** | In den Welten stehen Truhen (Taste **E** gedrückt halten). Darin sind Pets mit besseren Chancen als in Eiern. |
 | 🥚 **Eier** | An jedem Eier-Stand kaufst du mit **E** ein Ei. |
-| 🐾 **Pets** | Bis zu 4 Pets kämpfen und bauen mit dir ab. Seltenheiten: Normal, Selten, Episch, Legendär, Mythisch und **Admin**. |
+| 🐾 **Pets** | Bis zu 4 Pets kämpfen und bauen mit dir ab. Jedes Pet sieht aus wie ein **echtes Tier** (Hund, Fuchs, Pinguin, Drache, Einhorn mit Regenbogen-Mähne …). Seltenheiten: Normal, Selten, Episch, Legendär, Mythisch und **Admin**. |
 | 🌍 **4 Welten** | Wald → Wüste → Eis → Vulkan |
 | 🔁 **Rebirth** | Du fängst neu an, behältst aber Pets und Schwerter und bekommst für immer mehr Kristalle. |
 | 👥 **Party** | Bis zu 4 Spieler bekommen zusammen **+20 % Kristalle** und können sich zueinander teleportieren. |
@@ -48,10 +48,10 @@ Man spawnt in einer **sicheren Lobby** mit Brunnen und Laternen. Dort stehen **P
 
 Als Admin siehst du links einen pinken **ADMIN**-Knopf. Im Admin-Menü kannst du:
 
-1. **Ankündigen:** „In 30 Sek / 1 Min / 5 Min“. Alle Spieler sehen dann eine **Riesen-Nachricht** und einen **Countdown-Banner**.
+1. **Ankündigen:** „In 30 Sek / 1 Min / 5 Min“. Alle Spieler sehen dann oben eine **kleine Nachricht mit deinem Avatar-Bild** und einen **Countdown-Banner**.
 2. Danach **startet der Admin Abuse automatisch**. Du kannst auch sofort auf „JETZT STARTEN“ drücken.
    - Alle bekommen **x3 Kristalle**, der Himmel leuchtet in Regenbogenfarben 🌈, und ein Timer läuft 10 Minuten.
-3. **Riesen-Nachricht:** Du schreibst einen Text, und er erscheint **riesig auf dem Bildschirm von allen**. Er wird automatisch von Roblox gefiltert, wie es die Roblox-Regeln verlangen.
+3. **Admin-Nachricht:** Du schreibst einen Text, und er erscheint **oben bei allen** in einem kleinen Fenster mit **deinem Avatar-Bild** daneben. Er wird automatisch von Roblox gefiltert, wie es die Roblox-Regeln verlangen.
 4. **Spawnen in deiner Welt:**
    - 💎 **Kristall-Regen:** 60 bunte Kristalle fallen vom Himmel. Wer durchläuft, bekommt Kristalle.
    - 🎁 **Goldtruhen:** 10 Goldtruhen mit super Pet-Chancen

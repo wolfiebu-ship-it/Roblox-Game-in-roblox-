@@ -31,7 +31,7 @@ local remoteNames = {
 	"Admin",
 	-- Server -> Spieler
 	"DataUpdate", "Notify", "HatchResult", "PartyInviteReceived", "PartyUpdate",
-	"TradeRequestReceived", "TradeUpdate", "HitEffect", "AdminState", "BigMessage",
+	"TradeRequestReceived", "TradeUpdate", "HitEffect", "AdminState", "BigMessage", "DamagePop",
 }
 for _, name in ipairs(remoteNames) do
 	local e = Instance.new("RemoteEvent")
@@ -1093,59 +1093,338 @@ local function spawnRandomCrystal(zone)
 end
 
 -- ---------- Monster ----------
--- Suesse, bunte Monster aus Bloecken (ohne Blut)
+-- Grosse, krasse Monster aus vielen Teilen (aber ohne Blut!)
+local MonsterStyles = {
+	Schleim        = { Eye = Color3.fromRGB(255, 255, 120) },
+	Koenigsschleim = { Eye = Color3.fromRGB(255, 80, 80) },
+	Pilzling       = { Eye = Color3.fromRGB(255, 240, 80) },
+	Skorpion       = { Eye = Color3.fromRGB(255, 40, 40), Sting = Color3.fromRGB(190, 60, 255) },
+	Mumie          = { Material = Enum.Material.Fabric, Eye = Color3.fromRGB(80, 255, 120), Bandage = true },
+	Pharao         = { Material = Enum.Material.Metal, Eye = Color3.fromRGB(80, 200, 255), Pharao = true },
+	Schneemann     = { Material = Enum.Material.Snow, Eye = Color3.fromRGB(60, 200, 255), Spikes = Color3.fromRGB(170, 240, 255) },
+	Eisgolem       = { Material = Enum.Material.Ice, Eye = Color3.fromRGB(80, 230, 255), Spikes = Color3.fromRGB(190, 245, 255) },
+	Frostkoenig    = { Eye = Color3.fromRGB(80, 230, 255), Spikes = Color3.fromRGB(190, 245, 255) },
+	Feuergeist     = { Eye = Color3.fromRGB(255, 255, 200) },
+	Lavagolem      = { Material = Enum.Material.Basalt, Eye = Color3.fromRGB(255, 230, 60), Spikes = Color3.fromRGB(255, 120, 20), Cracks = Color3.fromRGB(255, 120, 20) },
+	Vulkandrache   = { Material = Enum.Material.Slate, Eye = Color3.fromRGB(255, 230, 60), Spikes = Color3.fromRGB(255, 120, 20), Belly = Color3.fromRGB(255, 140, 40), Wing = Color3.fromRGB(120, 20, 20) },
+	["Admin-Titan"] = { Eye = Color3.fromRGB(255, 255, 255), Spikes = Color3.fromRGB(80, 255, 255), Cracks = Color3.fromRGB(255, 255, 255) },
+}
+
+local function buildMonsterBody(model, main, info, monsterType, kind)
+	local s = info.Size
+	local c = info.Color
+	local look = info.Look or "Golem"
+	local style = MonsterStyles[monsterType] or {}
+	local mat = style.Material or Enum.Material.SmoothPlastic
+	local dark = c:Lerp(Color3.new(0, 0, 0), 0.45)
+	local light = c:Lerp(Color3.new(1, 1, 1), 0.35)
+	local eyeColor = style.Eye or Color3.fromRGB(255, 60, 40)
+	local BLACK = Color3.fromRGB(25, 20, 25)
+	local WHITE = Color3.fromRGB(250, 250, 240)
+	local IVORY = Color3.fromRGB(235, 225, 200)
+	local NEON = Enum.Material.Neon
+	local PLAIN = Enum.Material.SmoothPlastic
+	local BALL = Enum.PartType.Ball
+	local CYL = Enum.PartType.Cylinder
+
+	local function V(x, y, z)
+		return Vector3.new(x, y, z) * s
+	end
+	local function at(x, y, z, rx, ry, rz)
+		return CFrame.new(x * s, y * s, z * s) * CFrame.Angles(math.rad(rx or 0), math.rad(ry or 0), math.rad(rz or 0))
+	end
+	local function add(size, offset, color, material, shape, transparency)
+		local p = makePart({
+			Size = size,
+			CFrame = main.CFrame * offset,
+			Color = color,
+			Material = material or mat,
+			Shape = shape or Enum.PartType.Block,
+			Transparency = transparency or 0,
+			CanCollide = false,
+			CanTouch = false,
+			Parent = model,
+		})
+		weldTo(main, p)
+		return p
+	end
+	-- leuchtende, boese Augen mit Augenbrauen
+	local function angryEyes(y, z, spread, size, color)
+		for _, side in ipairs({ -1, 1 }) do
+			add(V(size, size * 0.7, 0.03), at(side * spread, y, z), color, NEON)
+			add(V(size * 1.4, size * 0.28, 0.04), at(side * spread, y + size * 0.55, z - 0.005, 0, 0, side * 18), BLACK, PLAIN)
+		end
+	end
+	-- Maul mit Zaehnen
+	local function teethMouth(y, z, w, h)
+		add(V(w, h, 0.03), at(0, y, z), BLACK, PLAIN)
+		local n = 4
+		for i = 1, n do
+			local x = -w / 2 + (i - 0.5) * w / n
+			add(V(w / n * 0.55, h * 0.45, 0.035), at(x, y + h * 0.28, z - 0.004), WHITE, PLAIN)
+		end
+		add(V(w / n * 0.5, h * 0.5, 0.035), at(-w * 0.3, y - h * 0.26, z - 0.004), WHITE, PLAIN)
+		add(V(w / n * 0.5, h * 0.5, 0.035), at(w * 0.3, y - h * 0.26, z - 0.004), WHITE, PLAIN)
+	end
+	local function glow(color, range)
+		local l = Instance.new("PointLight")
+		l.Color = color
+		l.Range = range or s * 1.5
+		l.Brightness = 2
+		l.Parent = main
+	end
+
+	local topY, headZ = 0.5, 0
+
+	if look == "Blob" then
+		-- Riesiger, glibberiger Schleim mit Zaehnen
+		add(V(1, 1, 1), at(0, 0, 0), c, Enum.Material.Glass, BALL, 0.15)
+		add(V(0.6, 0.6, 0.6), at(0, -0.05, 0.05), dark, NEON, BALL, 0.3)
+		add(V(0.14, 1.3, 1.3), at(0, -0.45, 0, 0, 0, 90), c, Enum.Material.Glass, CYL, 0.25)
+		angryEyes(0.13, -0.47, 0.17, 0.17, eyeColor)
+		teethMouth(-0.1, -0.47, 0.4, 0.14)
+		for i = 1, 5 do
+			local a = math.rad(i * 72)
+			add(V(0.14, 0.14, 0.14), at(math.cos(a) * 0.55, -0.38, math.sin(a) * 0.55), c, Enum.Material.Glass, BALL, 0.2)
+		end
+		topY = 0.5
+	elseif look == "Pilz" then
+		-- Boeser Pilz mit grosser Kappe
+		local stem = Color3.fromRGB(240, 225, 200)
+		add(V(0.6, 0.7, 0.7), at(0, -0.2, 0, 0, 0, 90), stem, PLAIN, CYL)
+		add(V(1.2, 1.2, 1.2), at(0, 0.42, 0), c, PLAIN, BALL)
+		add(V(0.08, 1.1, 1.1), at(0, -0.12, 0, 0, 0, 90), stem:Lerp(c, 0.3), PLAIN, CYL)
+		local spots = { { 0, 1, 0 }, { 0.6, 0.6, -0.5 }, { -0.6, 0.5, -0.6 }, { 0.7, 0.3, 0.6 }, { -0.5, 0.7, 0.5 }, { 0.1, 0.4, -0.9 }, { -0.8, 0.2, 0 } }
+		for _, d in ipairs(spots) do
+			local dir = Vector3.new(d[1], d[2], d[3]).Unit
+			add(V(0.22, 0.22, 0.22), at(dir.X * 0.57, 0.42 + dir.Y * 0.57, dir.Z * 0.57), WHITE, PLAIN, BALL)
+		end
+		angryEyes(-0.24, -0.36, 0.12, 0.11, eyeColor)
+		teethMouth(-0.38, -0.36, 0.24, 0.07)
+		for _, side in ipairs({ -1, 1 }) do
+			add(V(0.18, 0.18, 0.18), at(side * 0.4, -0.26, -0.05), stem, PLAIN, BALL)
+		end
+		topY = 1.02
+	elseif look == "Skorpion" then
+		-- Riesen-Skorpion mit Scheren und Stachel
+		add(V(0.55, 0.28, 0.8), at(0, -0.28, 0.05), c, mat)
+		for i = 1, 3 do
+			add(V(0.5, 0.04, 0.12), at(0, -0.13, -0.15 + i * 0.18), dark, mat)
+		end
+		add(V(0.45, 0.24, 0.3), at(0, -0.3, -0.45), dark, mat)
+		add(V(0.07, 0.07, 0.03), at(-0.1, -0.22, -0.61), eyeColor, NEON)
+		add(V(0.07, 0.07, 0.03), at(0.1, -0.22, -0.61), eyeColor, NEON)
+		add(V(0.05, 0.05, 0.03), at(-0.17, -0.25, -0.61), eyeColor, NEON)
+		add(V(0.05, 0.05, 0.03), at(0.17, -0.25, -0.61), eyeColor, NEON)
+		for _, side in ipairs({ -1, 1 }) do
+			for i = 1, 3 do
+				add(V(0.45, 0.07, 0.07), at(side * 0.42, -0.38, -0.2 + i * 0.18, 0, 0, -side * 25), dark, mat)
+			end
+			add(V(0.12, 0.12, 0.42), at(side * 0.3, -0.3, -0.68, 0, side * -20, 0), c, mat)
+			add(V(0.2, 0.14, 0.28), at(side * 0.4, -0.3, -0.95, 0, side * 15, 0), dark, mat)
+			add(V(0.12, 0.12, 0.24), at(side * 0.26, -0.3, -0.95, 0, -side * 20, 0), dark, mat)
+		end
+		local tail = { { 0.55, -0.15 }, { 0.7, 0.08 }, { 0.72, 0.32 }, { 0.6, 0.52 } }
+		for i, t in ipairs(tail) do
+			local sz = 0.22 - i * 0.015
+			add(V(sz, sz, sz), at(0, t[2], t[1], -i * 30, 0, 0), c, mat)
+		end
+		add(V(0.16, 0.16, 0.16), at(0, 0.6, 0.42), style.Sting or eyeColor, NEON, BALL)
+		glow(style.Sting or eyeColor, s)
+		topY, headZ = 0.72, 0.05
+	elseif look == "Schneemann" then
+		-- Boeser Schneemann mit Eis-Stacheln
+		add(V(0.62, 0.62, 0.62), at(0, -0.19, 0), c, mat, BALL)
+		add(V(0.48, 0.48, 0.48), at(0, 0.25, 0), c, mat, BALL)
+		add(V(0.38, 0.38, 0.38), at(0, 0.6, 0), c, mat, BALL)
+		angryEyes(0.64, -0.18, 0.07, 0.07, eyeColor)
+		add(V(0.22, 0.06, 0.06), at(0, 0.58, -0.27, 0, 90, 0), Color3.fromRGB(255, 140, 30), PLAIN, CYL)
+		teethMouth(0.5, -0.16, 0.14, 0.045)
+		for _, y in ipairs({ 0.32, 0.2 }) do
+			add(V(0.06, 0.06, 0.06), at(0, y, -0.235), BLACK, PLAIN, BALL)
+		end
+		local brown = Color3.fromRGB(100, 65, 35)
+		for _, side in ipairs({ -1, 1 }) do
+			add(V(0.5, 0.05, 0.05), at(side * 0.42, 0.32, 0, 0, 0, side * 30), brown, Enum.Material.Wood)
+			add(V(0.15, 0.04, 0.04), at(side * 0.6, 0.5, 0, 0, 0, side * 75), brown, Enum.Material.Wood)
+		end
+		for i = 1, 6 do
+			local a = math.rad(i * 60)
+			add(V(0.05, 0.16, 0.05), at(math.cos(a) * 0.12, 0.8, math.sin(a) * 0.12, math.sin(a) * 15, 0, -math.cos(a) * 15), style.Spikes or WHITE, NEON)
+		end
+		glow(eyeColor, s)
+		topY = 0.88
+	elseif look == "Beast" then
+		-- Riesiges Biest mit Hoernern, Krallen und Zaehnen
+		for _, side in ipairs({ -1, 1 }) do
+			add(V(0.24, 0.25, 0.28), at(side * 0.2, -0.38, 0.05), dark, mat)
+		end
+		add(V(0.8, 0.55, 0.6), at(0, 0, 0.05), c, mat)
+		add(V(0.5, 0.38, 0.03), at(0, -0.02, -0.255), light, mat)
+		add(V(0.5, 0.4, 0.42), at(0, 0.38, -0.15), c, mat)
+		add(V(0.3, 0.16, 0.12), at(0, 0.3, -0.41), light, mat)
+		angryEyes(0.47, -0.365, 0.12, 0.09, eyeColor)
+		teethMouth(0.3, -0.475, 0.26, 0.08)
+		for _, side in ipairs({ -1, 1 }) do
+			add(V(0.1, 0.25, 0.1), at(side * 0.2, 0.65, -0.12, 0, 0, -side * 30), IVORY, PLAIN)
+			add(V(0.08, 0.2, 0.08), at(side * 0.33, 0.82, -0.12, 0, 0, -side * 55), IVORY, PLAIN)
+			add(V(0.3, 0.3, 0.3), at(side * 0.4, 0.25, 0.05), dark, mat, BALL)
+			add(V(0.22, 0.6, 0.24), at(side * 0.5, -0.05, -0.1, 0, 0, side * 6), c, mat)
+			for k = -1, 1 do
+				add(V(0.05, 0.12, 0.05), at(side * 0.54 + k * 0.07, -0.38, -0.2), WHITE, PLAIN)
+			end
+		end
+		if style.Spikes then
+			for i = 0, 2 do
+				add(V(0.08, 0.22, 0.08), at(0, 0.3 - i * 0.12, 0.3 + i * 0.05, 30, 0, 0), style.Spikes, NEON)
+			end
+		end
+		glow(eyeColor, s)
+		topY, headZ = 0.6, -0.15
+	elseif look == "Geist" then
+		-- Schwebender Feuergeist
+		add(V(0.85, 0.85, 0.85), at(0, 0.12, 0), c, NEON, BALL, 0.15)
+		add(V(0.6, 0.6, 0.6), at(0, -0.2, 0.08), c, NEON, BALL, 0.2)
+		add(V(0.4, 0.4, 0.4), at(0, -0.38, 0.18), c, NEON, BALL, 0.3)
+		add(V(0.22, 0.22, 0.22), at(0, -0.5, 0.3), c, NEON, BALL, 0.4)
+		local flame = Color3.fromRGB(255, 230, 60)
+		for i = 1, 6 do
+			local a = math.rad(i * 60)
+			add(V(0.12, 0.35, 0.12), at(math.cos(a) * 0.2, 0.55, math.sin(a) * 0.2, math.sin(a) * 20, i * 30, -math.cos(a) * 20), flame, NEON, nil, 0.1)
+		end
+		angryEyes(0.22, -0.43, 0.13, 0.12, eyeColor)
+		teethMouth(0, -0.43, 0.3, 0.12)
+		for _, side in ipairs({ -1, 1 }) do
+			add(V(0.25, 0.25, 0.25), at(side * 0.48, 0, -0.1), c, NEON, BALL, 0.15)
+		end
+		local fire = Instance.new("Fire")
+		fire.Size = math.min(s * 0.6, 30)
+		fire.Heat = 8
+		fire.Color = c
+		fire.SecondaryColor = flame
+		fire.Parent = main
+		glow(c, s * 2)
+		topY = 0.8
+	elseif look == "Drache" then
+		-- Drache mit Fluegeln, Hoernern und leuchtendem Bauch
+		local belly = style.Belly or light
+		add(V(0.6, 0.5, 0.95), at(0, -0.05, 0.1), c, mat)
+		add(V(0.45, 0.04, 0.8), at(0, -0.3, 0.1), belly, NEON)
+		for _, side in ipairs({ -1, 1 }) do
+			for _, z in ipairs({ -0.22, 0.42 }) do
+				add(V(0.18, 0.28, 0.2), at(side * 0.27, -0.36, z), dark, mat)
+				add(V(0.2, 0.06, 0.26), at(side * 0.27, -0.48, z - 0.04), IVORY, PLAIN)
+			end
+		end
+		add(V(0.26, 0.42, 0.26), at(0, 0.25, -0.38, -35, 0, 0), c, mat)
+		add(V(0.34, 0.26, 0.42), at(0, 0.5, -0.62), c, mat)
+		add(V(0.26, 0.16, 0.24), at(0, 0.43, -0.88), c, mat)
+		angryEyes(0.58, -0.835, 0.1, 0.07, eyeColor)
+		teethMouth(0.41, -1.005, 0.2, 0.06)
+		for _, side in ipairs({ -1, 1 }) do
+			add(V(0.07, 0.28, 0.07), at(side * 0.12, 0.72, -0.55, 35, 0, -side * 15), IVORY, PLAIN)
+			add(V(0.75, 0.06, 0.06), at(side * 0.6, 0.38, 0, 0, 0, side * 25), dark, mat)
+			add(V(0.75, 0.03, 0.55), at(side * 0.6, 0.36, 0.22, 0, 0, side * 25), style.Wing or dark, mat, nil, 0.05)
+		end
+		local tail = { { 0.65, -0.1, 0.3 }, { 0.9, -0.18, 0.24 }, { 1.12, -0.26, 0.18 }, { 1.3, -0.32, 0.13 } }
+		for _, t in ipairs(tail) do
+			add(V(t[3], t[3], t[3] * 1.2), at(0, t[2], t[1]), c, mat)
+		end
+		add(V(0.05, 0.18, 0.18), at(0, -0.26, 1.42, 45, 0, 0), style.Spikes or eyeColor, NEON)
+		for i = 0, 3 do
+			add(V(0.06, 0.18, 0.14), at(0, 0.24, -0.1 + i * 0.2, 25, 0, 0), style.Spikes or eyeColor, NEON)
+		end
+		glow(belly, s * 1.5)
+		topY, headZ = 0.86, -0.6
+	else
+		-- Golem: riesig, mit Armen, Faeusten und leuchtenden Augen
+		for _, side in ipairs({ -1, 1 }) do
+			add(V(0.26, 0.38, 0.3), at(side * 0.18, -0.31, 0), dark, mat)
+		end
+		add(V(0.72, 0.45, 0.42), at(0, 0.07, 0), c, mat)
+		add(V(0.36, 0.3, 0.34), at(0, 0.44, -0.04), c, mat)
+		angryEyes(0.46, -0.215, 0.08, 0.08, eyeColor)
+		teethMouth(0.36, -0.215, 0.18, 0.06)
+		for _, side in ipairs({ -1, 1 }) do
+			add(V(0.3, 0.3, 0.3), at(side * 0.45, 0.22, 0), dark, mat, BALL)
+			add(V(0.22, 0.5, 0.24), at(side * 0.5, -0.02, 0, 0, 0, side * 8), c, mat)
+			add(V(0.3, 0.28, 0.3), at(side * 0.54, -0.32, 0), dark, mat)
+			if style.Spikes then
+				add(V(0.1, 0.28, 0.1), at(side * 0.45, 0.42, 0, 0, 0, -side * 25), style.Spikes, NEON)
+			end
+		end
+		if style.Spikes then
+			add(V(0.08, 0.22, 0.08), at(0, 0.66, -0.04), style.Spikes, NEON)
+			for i = 0, 2 do
+				add(V(0.08, 0.22, 0.08), at(0, 0.25 - i * 0.14, 0.24, 35, 0, 0), style.Spikes, NEON)
+			end
+		end
+		if style.Cracks then
+			add(V(0.04, 0.3, 0.03), at(-0.12, 0.08, -0.215, 0, 0, 20), style.Cracks, NEON)
+			add(V(0.04, 0.22, 0.03), at(0.15, 0.02, -0.215, 0, 0, -25), style.Cracks, NEON)
+			add(V(0.18, 0.04, 0.03), at(0.02, 0.18, -0.215), style.Cracks, NEON)
+			glow(style.Cracks, s * 1.5)
+		end
+		if style.Bandage then
+			for i, y in ipairs({ -0.06, 0.08, 0.22 }) do
+				add(V(0.74, 0.05, 0.44), at(0, y, 0, 0, 0, (i % 2 == 0) and 6 or -6), light, Enum.Material.Fabric)
+			end
+			add(V(0.38, 0.05, 0.36), at(0, 0.54, -0.04, 0, 0, 8), light, Enum.Material.Fabric)
+		end
+		if style.Pharao then
+			local blue = Color3.fromRGB(30, 60, 170)
+			add(V(0.46, 0.38, 0.3), at(0, 0.48, 0.06), c, mat)
+			for i = 0, 3 do
+				add(V(0.47, 0.03, 0.31), at(0, 0.35 + i * 0.08, 0.06), blue, PLAIN)
+			end
+			add(V(0.08, 0.16, 0.06), at(0, 0.24, -0.2), blue, PLAIN)
+			add(V(0.76, 0.08, 0.44), at(0, 0.27, 0), blue, PLAIN)
+		end
+		if not style.Cracks then
+			glow(eyeColor, s)
+		end
+		topY, headZ = 0.62, -0.04
+	end
+
+	if kind == "Boss" or kind == "MegaBoss" then
+		-- Goldene Krone
+		local gold = Color3.fromRGB(255, 210, 40)
+		add(V(0.32, 0.08, 0.32), at(0, topY + 0.04, headZ), gold, NEON)
+		for _, d in ipairs({ { -1, -1 }, { 1, -1 }, { -1, 1 }, { 1, 1 } }) do
+			add(V(0.06, 0.14, 0.06), at(d[1] * 0.13, topY + 0.15, headZ + d[2] * 0.13), gold, NEON)
+		end
+		add(V(0.08, 0.08, 0.08), at(0, topY + 0.1, headZ - 0.165), Color3.fromRGB(255, 60, 120), NEON, BALL)
+	end
+	return topY
+end
+
 local function createMonster(zoneName, monsterType, position, kind, customInfo)
 	local info = customInfo or (kind == "Boss" and Config.Bosses[monsterType] or Config.Monsters[monsterType])
 	local s = info.Size
 
 	local model = Instance.new("Model")
 	model.Name = monsterType
+	-- unsichtbarer Kasten (zum Treffen und Bewegen)
 	local main = makePart({
 		Name = "Main",
-		Shape = Enum.PartType.Ball,
 		Size = Vector3.new(s, s, s),
 		CFrame = CFrame.new(position + Vector3.new(0, s / 2, 0)),
 		Color = info.Color,
-		Material = Enum.Material.SmoothPlastic,
+		Transparency = 1,
 		CanCollide = false,
 		Parent = model,
 	})
 
+	local topY = 0.6
 	-- Eigenes Modell aus der Toolbox? (ServerStorage > Modelle > Monster > Name)
 	local templates = getModelFolder("Monster")
 	local template = templates and templates:FindFirstChild(monsterType)
 	if template then
-		main.Transparency = 1
 		attachVisual(main, template, s * 1.4)
+		topY = 0.75
 	else
-		local function add(size, offset, color, material, shape)
-		local p = makePart({
-			Size = size,
-			CFrame = main.CFrame * offset,
-			Color = color,
-			Material = material or Enum.Material.SmoothPlastic,
-			Shape = shape or Enum.PartType.Block,
-			Parent = model,
-		})
-		weldTo(main, p)
-		return p
+		topY = buildMonsterBody(model, main, info, monsterType, kind)
 	end
-	-- Augen (weiss mit schwarzer Pupille)
-	add(Vector3.new(s * 0.25, s * 0.25, 0.2), CFrame.new(-s * 0.22, s * 0.15, -s / 2 - 0.05), Color3.new(1, 1, 1))
-	add(Vector3.new(s * 0.25, s * 0.25, 0.2), CFrame.new(s * 0.22, s * 0.15, -s / 2 - 0.05), Color3.new(1, 1, 1))
-	add(Vector3.new(s * 0.1, s * 0.1, 0.2), CFrame.new(-s * 0.22, s * 0.15, -s / 2 - 0.15), Color3.new(0, 0, 0))
-	add(Vector3.new(s * 0.1, s * 0.1, 0.2), CFrame.new(s * 0.22, s * 0.15, -s / 2 - 0.15), Color3.new(0, 0, 0))
-	-- Hoerner
-	add(Vector3.new(s * 0.15, s * 0.35, s * 0.15), CFrame.new(-s * 0.3, s * 0.65, 0), info.Color:Lerp(Color3.new(0, 0, 0), 0.4))
-	add(Vector3.new(s * 0.15, s * 0.35, s * 0.15), CFrame.new(s * 0.3, s * 0.65, 0), info.Color:Lerp(Color3.new(0, 0, 0), 0.4))
-	-- Fuesse
-	add(Vector3.new(s * 0.3, s * 0.2, s * 0.4), CFrame.new(-s * 0.25, -s * 0.55, 0), info.Color:Lerp(Color3.new(0, 0, 0), 0.3))
-	add(Vector3.new(s * 0.3, s * 0.2, s * 0.4), CFrame.new(s * 0.25, -s * 0.55, 0), info.Color:Lerp(Color3.new(0, 0, 0), 0.3))
-	if kind == "Boss" or kind == "MegaBoss" then
-		-- Krone
-		add(Vector3.new(s * 0.6, s * 0.2, s * 0.6), CFrame.new(0, s * 0.6, 0), Color3.fromRGB(255, 210, 40), Enum.Material.Neon)
-	end
-	end -- Ende: Monster aus Bloecken
 
 	setupTarget(model, main, kind, monsterType, zoneName, info.HP, info.Reward)
 	model:SetAttribute("Damage", info.Damage)
@@ -1157,8 +1436,9 @@ local function createMonster(zoneName, monsterType, position, kind, customInfo)
 	local isBig = kind ~= "Monster"
 	local nameColor = isBig and Color3.fromRGB(255, 210, 40) or Color3.new(1, 1, 1)
 	local title = (kind == "MegaBoss") and ("ADMIN-BOSS: " .. monsterType) or (kind == "Boss" and ("BOSS: " .. monsterType) or monsterType)
-	makeBillboard(main, title, nameColor, s * 0.9 + (isBig and 5 or 2.5), isBig and 320 or 140, isBig and 50 or 26)
-	addHPBar(main, isBig and 280 or 110, isBig and 34 or 18, s * 0.9 + (isBig and 2 or 1), isBig and Color3.fromRGB(255, 90, 90) or Color3.fromRGB(255, 120, 120))
+	local top = s * (topY + 0.25)
+	makeBillboard(main, title, nameColor, top + (isBig and 5 or 2.6), isBig and 320 or 160, isBig and 50 or 30)
+	addHPBar(main, isBig and 280 or 130, isBig and 34 or 20, top + (isBig and 2 or 1), isBig and Color3.fromRGB(255, 90, 90) or Color3.fromRGB(255, 120, 120))
 	model.Parent = TargetFolder
 	updateHPBar(model)
 	return model
@@ -1284,7 +1564,24 @@ local function damageTarget(model, amount, player)
 	end
 end
 
--- Spieler schlaegt zu
+-- Kleiner weisser Blitz, wenn ein Monster getroffen wird
+local function hitFlash(model)
+	if model:FindFirstChild("HitFlash") then
+		return
+	end
+	local h = Instance.new("Highlight")
+	h.Name = "HitFlash"
+	h.FillColor = Color3.new(1, 1, 1)
+	h.FillTransparency = 0.45
+	h.OutlineTransparency = 1
+	h.DepthMode = Enum.HighlightDepthMode.Occluded
+	h.Parent = model
+	task.delay(0.12, function()
+		h:Destroy()
+	end)
+end
+
+-- Spieler schlaegt zu (wird vom Auto-Schlagen benutzt)
 local lastAttack = {}
 RE.Attack.OnServerEvent:Connect(function(player, model)
 	local data = PlayerData[player]
@@ -1308,8 +1605,73 @@ RE.Attack.OnServerEvent:Connect(function(player, model)
 	if (root.Position - main.Position).Magnitude > Config.HitRange + main.Size.Magnitude / 2 then
 		return
 	end
-	damageTarget(model, getSwordDamage(player), player)
+	local damage = getSwordDamage(player)
+	RE.DamagePop:FireClient(player, main.Position + Vector3.new(0, main.Size.Y / 2, 0), damage)
+	if model:GetAttribute("Kind") ~= "Crystal" then
+		hitFlash(model)
+	end
+	damageTarget(model, damage, player)
 end)
+
+-- Schwert-Schwung: trifft alles, was VOR dem Spieler steht
+local lastSwing = {}
+local function swingSword(player)
+	local data = PlayerData[player]
+	local root = getRoot(player)
+	if not data or not root then
+		return false
+	end
+	local now = os.clock()
+	if lastSwing[player] and now - lastSwing[player] < Config.SwingCooldown then
+		return false
+	end
+	lastSwing[player] = now
+
+	local look = Vector3.new(root.CFrame.LookVector.X, 0, root.CFrame.LookVector.Z)
+	if look.Magnitude < 0.01 then
+		look = Vector3.new(0, 0, -1)
+	end
+	look = look.Unit
+
+	local hits = {}
+	for _, model in ipairs(TargetFolder:GetChildren()) do
+		local main = model.PrimaryPart
+		if main and model:GetAttribute("IsTarget") and (model:GetAttribute("HP") or 0) > 0 then
+			local offset = main.Position - root.Position
+			local flat = Vector3.new(offset.X, 0, offset.Z)
+			local radius = math.max(main.Size.X, main.Size.Z) / 2
+			local dist = flat.Magnitude - radius
+			local height = math.abs(offset.Y) - main.Size.Y / 2
+			if dist <= Config.HitRange and height <= 8 then
+				local facing = flat.Magnitude < 0.1 and 1 or flat.Unit:Dot(look)
+				if facing > 0.15 or dist <= 2 then
+					table.insert(hits, { model = model, dist = dist })
+				end
+			end
+		end
+	end
+	table.sort(hits, function(a, b)
+		return a.dist < b.dist
+	end)
+
+	local damage = getSwordDamage(player)
+	local warned = false
+	for i = 1, math.min(#hits, 4) do
+		local model = hits[i].model
+		if data.Zones[model:GetAttribute("Zone")] then
+			local main = model.PrimaryPart
+			RE.DamagePop:FireClient(player, main.Position + Vector3.new(0, main.Size.Y / 2, 0), damage)
+			if model:GetAttribute("Kind") ~= "Crystal" then
+				hitFlash(model)
+			end
+			damageTarget(model, damage, player)
+		elseif not warned then
+			warned = true
+			notify(player, "Schalte diese Welt zuerst frei!", RED)
+		end
+	end
+	return true
+end
 
 -- ============================================================
 --  MONSTER-KI (laufen zu Spielern und schlagen zu)
@@ -1337,7 +1699,7 @@ task.spawn(function()
 			local main = model.PrimaryPart
 			if main and (kind == "Monster" or kind == "Boss" or kind == "MegaBoss") then
 				local zoneName = model:GetAttribute("Zone")
-				local aggro = (kind == "Monster") and 35 or 70
+				local aggro = ((kind == "Monster") and 35 or 70) + main.Size.Y / 2
 				local reach = main.Size.X / 2 + 4
 				-- naechsten Spieler suchen
 				local targetRoot, bestDist = nil, aggro
@@ -1387,7 +1749,8 @@ task.spawn(function()
 				end
 
 				-- Angreifen
-				if targetRoot and bestDist <= reach + 3 then
+				local flatToTarget = targetRoot and Vector3.new(targetRoot.Position.X - pos.X, 0, targetRoot.Position.Z - pos.Z).Magnitude or math.huge
+				if targetRoot and flatToTarget <= reach + 3 then
 					local last = lastMonsterAttack[model] or 0
 					if now - last > 1.5 then
 						lastMonsterAttack[model] = now
@@ -1532,15 +1895,287 @@ end)
 local PetModels = {}   -- [player] = { [petId] = part }
 local PetTargets = {}  -- [player] = model
 
+local RAINBOW = {
+	Color3.fromRGB(255, 60, 60), Color3.fromRGB(255, 160, 40), Color3.fromRGB(255, 230, 50),
+	Color3.fromRGB(80, 220, 90), Color3.fromRGB(60, 160, 255), Color3.fromRGB(170, 90, 255),
+}
+
+-- Baut ein richtiges Tier aus Teilen (vorne = -Z)
+local function buildPetBody(body, pet, s)
+	local look = Config.PetLooks[pet.Name] or {}
+	local rarityColor = Config.Rarities[pet.Rarity].Color
+	local c = look.Color or rarityColor
+	local shape = look.Shape or "Quad"
+	local dark = c:Lerp(Color3.new(0, 0, 0), 0.35)
+	local light = c:Lerp(Color3.new(1, 1, 1), 0.45)
+	local BLACK = Color3.fromRGB(20, 20, 25)
+	local WHITE = Color3.new(1, 1, 1)
+	local GOLD = Color3.fromRGB(255, 210, 50)
+	local ORANGE = Color3.fromRGB(255, 160, 40)
+	local NEON = Enum.Material.Neon
+	local mat = look.Glow and Enum.Material.SmoothPlastic or Enum.Material.SmoothPlastic
+	local accent = look.Glow and NEON or Enum.Material.SmoothPlastic
+
+	local function V(x, y, z)
+		return Vector3.new(x, y, z) * s
+	end
+	local function at(x, y, z, rx, ry, rz)
+		return CFrame.new(x * s, y * s, z * s) * CFrame.Angles(math.rad(rx or 0), math.rad(ry or 0), math.rad(rz or 0))
+	end
+	local function add(size, offset, color, material, shape2, transparency)
+		local p = makePart({
+			Size = size,
+			CFrame = body.CFrame * offset,
+			Color = color,
+			Material = material or mat,
+			Shape = shape2 or Enum.PartType.Block,
+			Transparency = transparency or 0,
+			CanCollide = false,
+			CanQuery = false,
+			CanTouch = false,
+			Parent = body,
+		})
+		weldTo(body, p)
+		return p
+	end
+	-- suesse Augen mit Glanzpunkt
+	local function eyes(y, z, spread, size)
+		for _, side in ipairs({ -1, 1 }) do
+			add(V(size, size * 1.25, 0.02), at(side * spread, y, z), BLACK, Enum.Material.SmoothPlastic)
+			add(V(size * 0.4, size * 0.4, 0.02), at(side * spread + size * 0.2, y + size * 0.3, z - 0.012), WHITE, NEON)
+		end
+	end
+	local function glow(color)
+		local l = Instance.new("PointLight")
+		l.Color = color
+		l.Range = 10
+		l.Brightness = 1.5
+		l.Parent = body
+	end
+	local function wings(y, z, span, color, material)
+		for _, side in ipairs({ -1, 1 }) do
+			add(V(span, 0.04, 0.32), at(side * (0.18 + span / 2), y, z, 0, 0, side * 22), color, material)
+			add(V(span * 0.7, 0.05, 0.18), at(side * (0.18 + span / 2), y + 0.06, z - 0.1, 0, 0, side * 22), color:Lerp(Color3.new(1, 1, 1), 0.25), material)
+		end
+	end
+
+	if shape == "Quad" then
+		local legH = look.Tall and 0.42 or (look.Low and 0.12 or 0.28)
+		local bodyH = look.Low and 0.26 or 0.4
+		local bodyY = look.Low and -0.15 or 0
+		add(V(0.48, bodyH, look.Low and 0.85 or 0.72), at(0, bodyY, 0.05), c)
+		local legTop = bodyY - bodyH / 2
+		for _, side in ipairs({ -1, 1 }) do
+			for _, z in ipairs({ -0.22, 0.3 }) do
+				add(V(0.13, legH, 0.13), at(side * (look.Low and 0.26 or 0.16), legTop - legH / 2 + 0.02, z), look.Low and c or dark)
+			end
+		end
+		-- Kopf
+		local headY, headZ = bodyY + 0.26, -0.42
+		if look.Tall then
+			add(V(0.18, 0.34, 0.18), at(0, bodyY + 0.3, -0.33, -25, 0, 0), c)
+			headY, headZ = bodyY + 0.5, -0.48
+		elseif look.Low then
+			headY, headZ = bodyY + 0.05, -0.52
+		end
+		local headSize = look.Low and 0.3 or 0.36
+		add(V(headSize, headSize * 0.95, headSize), at(0, headY, headZ), c)
+		local face = headZ - headSize / 2
+		eyes(headY + 0.05, face - 0.01, headSize * 0.26, 0.065)
+		if look.Snout then
+			add(V(0.2, 0.13, 0.12), at(0, headY - 0.08, face - 0.06), light)
+			add(V(0.08, 0.05, 0.03), at(0, headY - 0.04, face - 0.125), BLACK)
+		else
+			add(V(0.06, 0.04, 0.02), at(0, headY - 0.06, face - 0.01), Color3.fromRGB(255, 130, 160))
+		end
+		if look.Whiskers then
+			for _, side in ipairs({ -1, 1 }) do
+				add(V(0.22, 0.015, 0.015), at(side * 0.16, headY - 0.06, face - 0.02, 0, 0, side * 8), WHITE)
+			end
+		end
+		-- Ohren
+		local ears = look.Ears
+		for _, side in ipairs({ -1, 1 }) do
+			if ears == "Spitz" then
+				add(V(0.1, 0.16, 0.06), at(side * 0.12, headY + headSize / 2 + 0.06, headZ + 0.04, 0, 0, -side * 15), c)
+				add(V(0.05, 0.09, 0.02), at(side * 0.12, headY + headSize / 2 + 0.05, headZ + 0.005, 0, 0, -side * 15), Color3.fromRGB(255, 160, 180))
+			elseif ears == "Gross" then
+				add(V(0.16, 0.3, 0.05), at(side * 0.15, headY + headSize / 2 + 0.12, headZ + 0.04, 0, 0, -side * 22), c)
+				add(V(0.09, 0.2, 0.02), at(side * 0.15, headY + headSize / 2 + 0.11, headZ + 0.01, 0, 0, -side * 22), Color3.fromRGB(255, 180, 190))
+			elseif ears == "Lang" then
+				add(V(0.08, 0.26, 0.15), at(side * (headSize / 2 + 0.03), headY - 0.02, headZ + 0.03, 0, 0, side * 8), dark)
+			elseif ears == "Rund" then
+				add(V(0.12, 0.12, 0.06), at(side * 0.13, headY + headSize / 2 + 0.03, headZ + 0.04), c, nil, Enum.PartType.Ball)
+			elseif ears == "Klein" then
+				add(V(0.07, 0.09, 0.05), at(side * 0.13, headY + headSize / 2 + 0.03, headZ + 0.04, 0, 0, -side * 25), c)
+			end
+		end
+		-- Schwanz
+		if look.Tail == "Kurz" then
+			add(V(0.1, 0.1, 0.14), at(0, bodyY + 0.12, 0.46), c)
+		elseif look.Tail == "Lang" then
+			if look.Rainbow then
+				for i, col in ipairs(RAINBOW) do
+					add(V(0.05, 0.05, 0.5), at((i - 3.5) * 0.035, bodyY + 0.02 - i * 0.012, 0.65, 25, 0, 0), col, NEON)
+				end
+			else
+				add(V(0.07, 0.07, 0.55), at(0, bodyY + 0.08, 0.66, look.Low and 0 or -20, 0, 0), look.Low and c or dark)
+			end
+		elseif look.Tail == "Buschig" then
+			add(V(0.2, 0.2, 0.42), at(0, bodyY + 0.16, 0.58, -25, 0, 0), c)
+			add(V(0.21, 0.21, 0.12), at(0, bodyY + 0.3, 0.8, -25, 0, 0), look.TailTip or light)
+		end
+		if look.Hump then
+			add(V(0.3, 0.2, 0.3), at(0, bodyY + 0.28, 0.08), c)
+		end
+		if look.Spots then
+			for _, p in ipairs({ { -0.1, 0.1 }, { 0.12, -0.1 }, { 0.05, 0.3 } }) do
+				add(V(0.1, 0.02, 0.1), at(p[1], bodyY + bodyH / 2 + 0.005, p[2]), BLACK)
+			end
+		end
+		if look.Horn then
+			if look.Rainbow then
+				-- Einhorn: ein goldenes Horn
+				add(V(0.07, 0.32, 0.07), at(0, headY + headSize / 2 + 0.13, headZ - 0.08, -25, 0, 0), GOLD, NEON)
+				add(V(0.05, 0.12, 0.05), at(0, headY + headSize / 2 + 0.3, headZ - 0.16, -25, 0, 0), WHITE, NEON)
+			else
+				for _, side in ipairs({ -1, 1 }) do
+					add(V(0.06, 0.18, 0.06), at(side * 0.1, headY + headSize / 2 + 0.07, headZ, 20, 0, -side * 20), Color3.fromRGB(255, 120, 40), NEON)
+				end
+			end
+		end
+		if look.Antlers then
+			for _, side in ipairs({ -1, 1 }) do
+				add(V(0.05, 0.3, 0.05), at(side * 0.12, headY + headSize / 2 + 0.13, headZ + 0.02, 0, 0, -side * 20), Color3.fromRGB(120, 80, 40))
+				add(V(0.05, 0.15, 0.05), at(side * 0.22, headY + headSize / 2 + 0.2, headZ, 0, 0, -side * 65), Color3.fromRGB(120, 80, 40))
+			end
+		end
+		if look.Mane then
+			if look.Rainbow then
+				for i, col in ipairs(RAINBOW) do
+					add(V(0.07, 0.12, 0.1), at(0, headY + headSize / 2 - i * 0.07, headZ + headSize / 2 + i * 0.03, -20, 0, 0), col, NEON)
+				end
+			else
+				add(V(headSize + 0.16, headSize + 0.12, 0.12), at(0, headY, headZ + 0.1), dark)
+			end
+		end
+		if look.Crown then
+			add(V(0.22, 0.06, 0.22), at(0, headY + headSize / 2 + 0.03, headZ), GOLD, NEON)
+		end
+	elseif shape == "Bird" then
+		local upright = look.Upright
+		add(V(0.46, upright and 0.62 or 0.46, 0.46), at(0, 0, 0), c)
+		add(V(0.3, upright and 0.42 or 0.3, 0.02), at(0, -0.04, -0.235), look.Belly or light)
+		local headY = upright and 0.33 or 0.34
+		add(V(0.34, 0.32, 0.34), at(0, headY + (upright and 0.06 or 0), -0.06), c)
+		local face = -0.23
+		eyes(headY + 0.1, face - 0.005, 0.08, 0.06)
+		add(V(0.1, 0.07, 0.16), at(0, headY + 0.02, face - 0.07), ORANGE)
+		for _, side in ipairs({ -1, 1 }) do
+			add(V(0.1, 0.05, 0.16), at(side * 0.1, upright and -0.33 or -0.25, -0.04), ORANGE)
+		end
+		if look.Wings then
+			wings(0.12, 0.05, 0.5, c, accent)
+			for i = -1, 1 do
+				add(V(0.04, 0.16, 0.04), at(i * 0.06, headY + 0.25, -0.04, 15, 0, i * 20), look.Glow and light or c, accent)
+			end
+		else
+			for _, side in ipairs({ -1, 1 }) do
+				add(V(0.06, 0.36, 0.28), at(side * 0.26, -0.02, 0.02, 0, 0, side * 10), dark)
+			end
+		end
+		add(V(0.28, 0.05, 0.3), at(0, 0, 0.32, -25, 0, 0), dark, accent)
+	elseif shape == "Seal" then
+		add(V(0.45, 0.35, 0.8), at(0, -0.1, 0.05), c)
+		add(V(0.36, 0.32, 0.34), at(0, 0.12, -0.42), c)
+		eyes(0.18, -0.595, 0.09, 0.065)
+		add(V(0.18, 0.1, 0.06), at(0, 0.07, -0.62), light)
+		add(V(0.07, 0.05, 0.03), at(0, 0.1, -0.655), BLACK)
+		for _, side in ipairs({ -1, 1 }) do
+			add(V(0.22, 0.015, 0.015), at(side * 0.14, 0.06, -0.64, 0, 0, side * 8), WHITE)
+			add(V(0.26, 0.05, 0.16), at(side * 0.3, -0.24, -0.18, 0, 0, -side * 15), dark)
+		end
+		add(V(0.36, 0.05, 0.16), at(0, -0.2, 0.52), dark)
+	elseif shape == "Golem" then
+		for _, side in ipairs({ -1, 1 }) do
+			add(V(0.16, 0.22, 0.18), at(side * 0.12, -0.3, 0), c)
+			add(V(0.14, 0.4, 0.16), at(side * 0.32, -0.04, 0, 0, 0, side * 10), c)
+		end
+		add(V(0.48, 0.42, 0.36), at(0, 0, 0), c)
+		add(V(0.36, 0.34, 0.34), at(0, 0.36, -0.02), c)
+		add(V(0.26, 0.22, 0.02), at(0, 0.34, -0.19), Color3.fromRGB(120, 140, 170))
+		eyes(0.38, -0.205, 0.06, 0.055)
+		add(V(0.08, 0.03, 0.02), at(0, 0.29, -0.205), BLACK)
+		if look.Horn then
+			for _, side in ipairs({ -1, 1 }) do
+				add(V(0.06, 0.16, 0.06), at(side * 0.14, 0.58, -0.02, 0, 0, -side * 25), Color3.fromRGB(235, 225, 200))
+			end
+		end
+	elseif shape == "Geist" then
+		add(V(0.55, 0.55, 0.55), at(0, 0.08, 0), c, NEON, Enum.PartType.Ball, 0.2)
+		add(V(0.38, 0.38, 0.38), at(0, -0.18, 0.08), c, NEON, Enum.PartType.Ball, 0.3)
+		add(V(0.22, 0.22, 0.22), at(0, -0.34, 0.18), c, NEON, Enum.PartType.Ball, 0.45)
+		eyes(0.12, -0.265, 0.09, 0.07)
+		add(V(0.08, 0.04, 0.02), at(0, 0.0, -0.27), BLACK)
+		if look.Antlers then
+			for _, side in ipairs({ -1, 1 }) do
+				add(V(0.04, 0.26, 0.04), at(side * 0.13, 0.42, 0, 0, 0, -side * 20), light, NEON)
+				add(V(0.04, 0.13, 0.04), at(side * 0.21, 0.48, 0, 0, 0, -side * 65), light, NEON)
+			end
+		end
+	elseif shape == "Bug" then
+		add(V(0.5, 0.28, 0.6), at(0, -0.02, 0.05), c)
+		add(V(0.02, 0.29, 0.6), at(0, -0.015, 0.05), ORANGE, NEON)
+		add(V(0.3, 0.2, 0.2), at(0, -0.06, -0.33), BLACK)
+		eyes(-0.02, -0.435, 0.08, 0.05)
+		for _, side in ipairs({ -1, 1 }) do
+			for _, z in ipairs({ -0.15, 0.05, 0.25 }) do
+				add(V(0.25, 0.04, 0.04), at(side * 0.3, -0.18, z, 0, 0, -side * 30), BLACK)
+			end
+			add(V(0.03, 0.2, 0.03), at(side * 0.08, 0.1, -0.42, -30, 0, -side * 20), BLACK)
+		end
+		for _, p in ipairs({ { -0.12, -0.1 }, { 0.12, 0.12 }, { -0.1, 0.22 } }) do
+			add(V(0.1, 0.02, 0.1), at(p[1], 0.125, p[2]), ORANGE, NEON)
+		end
+	else -- Dragon
+		add(V(0.42, 0.38, 0.62), at(0, -0.02, 0.05), c)
+		add(V(0.3, 0.03, 0.5), at(0, -0.21, 0.05), look.Glow and light or light, accent)
+		for _, side in ipairs({ -1, 1 }) do
+			for _, z in ipairs({ -0.15, 0.25 }) do
+				add(V(0.12, 0.22, 0.12), at(side * 0.15, -0.28, z), dark)
+			end
+		end
+		add(V(0.18, 0.28, 0.18), at(0, 0.2, -0.3, -30, 0, 0), c)
+		add(V(0.3, 0.26, 0.32), at(0, 0.38, -0.44), c)
+		add(V(0.22, 0.14, 0.18), at(0, 0.32, -0.66), c)
+		eyes(0.44, -0.605, 0.09, 0.06)
+		add(V(0.05, 0.03, 0.02), at(-0.05, 0.34, -0.755), BLACK)
+		add(V(0.05, 0.03, 0.02), at(0.05, 0.34, -0.755), BLACK)
+		for _, side in ipairs({ -1, 1 }) do
+			add(V(0.06, 0.22, 0.06), at(side * 0.1, 0.58, -0.38, 30, 0, -side * 15), Color3.fromRGB(240, 230, 210))
+		end
+		wings(0.22, 0.05, 0.55, look.Glow and light or dark, accent)
+		add(V(0.12, 0.12, 0.4), at(0, -0.05, 0.52, -15, 0, 0), c)
+		add(V(0.08, 0.08, 0.3), at(0, 0.02, 0.82, -25, 0, 0), c)
+		add(V(0.04, 0.16, 0.16), at(0, 0.08, 0.98, 45, 0, 0), light, NEON)
+		for i = 0, 2 do
+			add(V(0.04, 0.12, 0.1), at(0, 0.2, -0.1 + i * 0.16, 25, 0, 0), light, NEON)
+		end
+	end
+
+	if look.Glow or look.Rainbow then
+		glow(look.Rainbow and Color3.fromRGB(255, 200, 255) or c)
+	end
+end
+
 local function createPetModel(player, pet, id)
 	local rarityColor = Config.Rarities[pet.Rarity].Color
-	local shiny = Config.Rarities[pet.Rarity].Order >= 4
+	local look = Config.PetLooks[pet.Name] or {}
+	local s = look.Big and 3.2 or 2.5
 	local body = makePart({
 		Name = "Pet_" .. id,
-		Shape = Enum.PartType.Ball,
-		Size = Vector3.new(2.2, 2.2, 2.2),
-		Color = rarityColor,
-		Material = shiny and Enum.Material.Neon or Enum.Material.SmoothPlastic,
+		Size = Vector3.new(s * 0.6, s * 0.6, s * 0.6),
+		Transparency = 1,
 		CanCollide = false,
 		CanQuery = false,
 		CanTouch = false,
@@ -1554,8 +2189,7 @@ local function createPetModel(player, pet, id)
 	local templates = getModelFolder("Pets")
 	local template = templates and templates:FindFirstChild(pet.Name)
 	if template then
-		body.Transparency = 1
-		local visual = attachVisual(body, template, 3)
+		local visual = attachVisual(body, template, s * 1.2)
 		visual.Parent = body
 		for _, d in ipairs(visual:GetDescendants()) do
 			if d:IsA("BasePart") then
@@ -1563,21 +2197,14 @@ local function createPetModel(player, pet, id)
 			end
 		end
 	else
-		local function attach(size, offset, color, shape)
-			local p = makePart({ Size = size, Color = color, Shape = shape or Enum.PartType.Ball, CanQuery = false, CanTouch = false, CFrame = body.CFrame * offset, Parent = body })
-			weldTo(body, p)
-		end
-		attach(Vector3.new(0.45, 0.45, 0.45), CFrame.new(-0.45, 0.3, -0.95), Color3.new(0, 0, 0))
-		attach(Vector3.new(0.45, 0.45, 0.45), CFrame.new(0.45, 0.3, -0.95), Color3.new(0, 0, 0))
-		attach(Vector3.new(0.6, 0.9, 0.3), CFrame.new(-0.6, 1.1, 0), rarityColor, Enum.PartType.Block)
-		attach(Vector3.new(0.6, 0.9, 0.3), CFrame.new(0.6, 1.1, 0), rarityColor, Enum.PartType.Block)
+		buildPetBody(body, pet, s)
 	end
-	if pet.Rarity == "Admin" then
+	if pet.Rarity == "Admin" or Config.Rarities[pet.Rarity].Order >= 5 then
 		local sp = Instance.new("Sparkles")
 		sp.SparkleColor = rarityColor
 		sp.Parent = body
 	end
-	makeBillboard(body, pet.Name, rarityColor, 2.2, 140, 24)
+	makeBillboard(body, pet.Name, rarityColor, s * 0.75 + 0.8, 140, 24)
 	return body
 end
 
@@ -1677,23 +2304,29 @@ attachSword = function(player)
 	if not char or not data then
 		return
 	end
-	local old = char:FindFirstChild("SwordVisual")
-	if old then
-		old:Destroy()
+	local backpack = player:FindFirstChildOfClass("Backpack")
+	-- alte Schwerter entfernen
+	for _, container in ipairs({ char, backpack }) do
+		if container then
+			for _, t in ipairs(container:GetChildren()) do
+				if t:GetAttribute("GameSword") or t.Name == "SwordVisual" then
+					t:Destroy()
+				end
+			end
+		end
 	end
 	local item = data.EquippedSword and data.Swords[data.EquippedSword]
 	if not item then
 		return
 	end
 	local sword = Config.GetSword(item.Name)
-	local hand = char:FindFirstChild("RightHand") or char:FindFirstChild("Right Arm")
-	if not sword or not hand then
+	local hum = char:FindFirstChildOfClass("Humanoid")
+	if not sword or not hum or hum.Health <= 0 then
 		return
 	end
-	local grip = hand.CFrame * CFrame.new(0, -hand.Size.Y / 2, 0) * CFrame.Angles(-math.pi / 2, 0, 0)
 
-	local function finishParts(model)
-		for _, d in ipairs(model:GetDescendants()) do
+	local function finishParts(root)
+		for _, d in ipairs(root:GetDescendants()) do
 			if d:IsA("BasePart") then
 				d.Anchored = false
 				d.CanCollide = false
@@ -1704,84 +2337,131 @@ attachSword = function(player)
 		end
 	end
 
-	-- Eigenes Schwert aus der Toolbox? (ServerStorage > Modelle > Schwerter > Name)
+	local tool = nil
 	local templates = getModelFolder("Schwerter")
 	local template = templates and templates:FindFirstChild(sword.Name)
-	if template then
-		local model = cloneAsModel(template)
-		model.Name = "SwordVisual"
-		local handle = model:FindFirstChild("Handle")
-		finishParts(model)
-		if template:IsA("Tool") and handle and handle:IsA("BasePart") then
-			-- richtige Haltung wie bei einem echten Roblox-Tool
-			local attachment = hand:FindFirstChild("RightGripAttachment")
-			local weld = Instance.new("Weld")
-			weld.Part0 = hand
-			weld.Part1 = handle
-			weld.C0 = attachment and attachment.CFrame or CFrame.new(0, -hand.Size.Y / 2, 0) * CFrame.Angles(-math.pi / 2, 0, 0)
-			weld.C1 = template.Grip
-			weld.Parent = handle
-			model.Parent = char
-		else
+
+	-- 1) Toolbox-Tool: so benutzen, wie es ist (Skripte werden geloescht)
+	if template and template:IsA("Tool") and template:FindFirstChild("Handle") then
+		tool = template:Clone()
+		sanitize(tool)
+		finishParts(tool)
+	end
+
+	if not tool then
+		tool = Instance.new("Tool")
+		tool.Grip = CFrame.new()
+		local handle = Instance.new("Part")
+		handle.Name = "Handle"
+		handle.Size = Vector3.new(0.3, 1.1, 0.3)
+		handle.Color = Color3.fromRGB(60, 40, 25)
+		handle.Material = Enum.Material.Fabric
+		handle.CFrame = CFrame.new(0, 500, 0)
+		handle.Parent = tool
+
+		local function weldToHandle(p)
+			p.Parent = tool
+			local w = Instance.new("WeldConstraint")
+			w.Part0 = handle
+			w.Part1 = p
+			w.Parent = p
+		end
+
+		if template then
+			-- 2) Toolbox-Modell: an den Griff haengen
+			handle.Transparency = 1
+			local model = cloneAsModel(template)
 			scaleModelTo(model, 5)
 			local cf = model:GetBoundingBox()
-			model:PivotTo(grip * CFrame.new(0, 2.2, 0) * cf:ToObjectSpace(model:GetPivot()))
+			model:PivotTo(handle.CFrame * CFrame.new(0, 2, 0) * cf:ToObjectSpace(model:GetPivot()))
 			for _, d in ipairs(model:GetDescendants()) do
 				if d:IsA("BasePart") then
 					local w = Instance.new("WeldConstraint")
-					w.Part0 = hand
+					w.Part0 = handle
 					w.Part1 = d
 					w.Parent = d
 				end
 			end
-			model.Parent = char
+			model.Parent = tool
+		else
+			-- 3) Schwert aus Bloecken: Knauf, Parierstange, Klinge und Spitze
+			local rarity = Config.Rarities[sword.Rarity]
+			local shiny = rarity.Order >= 3
+			local bladeMat = shiny and Enum.Material.Neon or Enum.Material.Metal
+			local function piece(size, offset, color, material, shape)
+				local p = Instance.new("Part")
+				p.Shape = shape or Enum.PartType.Block
+				p.Size = size
+				p.CFrame = handle.CFrame * offset
+				p.Color = color
+				p.Material = material
+				weldToHandle(p)
+				return p
+			end
+			piece(Vector3.new(0.45, 0.45, 0.45), CFrame.new(0, -0.65, 0), rarity.Color, Enum.Material.Neon, Enum.PartType.Ball)
+			piece(Vector3.new(1.6, 0.25, 0.4), CFrame.new(0, 0.65, 0), Color3.fromRGB(255, 205, 60), Enum.Material.Metal)
+			local blade = piece(Vector3.new(0.45, 3.4, 0.14), CFrame.new(0, 2.5, 0), sword.Color, bladeMat)
+			piece(Vector3.new(0.1, 3.2, 0.16), CFrame.new(0, 2.5, 0), sword.Color:Lerp(Color3.new(1, 1, 1), 0.5), bladeMat)
+			local tip = Instance.new("WedgePart")
+			tip.Size = Vector3.new(0.14, 0.7, 0.22)
+			tip.CFrame = handle.CFrame * CFrame.new(0, 4.55, 0.11) * CFrame.Angles(0, math.rad(90), 0)
+			tip.Color = sword.Color
+			tip.Material = bladeMat
+			weldToHandle(tip)
+			if shiny then
+				local light = Instance.new("PointLight")
+				light.Color = sword.Color
+				light.Range = 8
+				light.Brightness = 1.5
+				light.Parent = blade
+				local trail0 = Instance.new("Attachment")
+				trail0.Position = Vector3.new(0, -1.5, 0)
+				trail0.Parent = blade
+				local trail1 = Instance.new("Attachment")
+				trail1.Position = Vector3.new(0, 1.7, 0)
+				trail1.Parent = blade
+				local trail = Instance.new("Trail")
+				trail.Attachment0 = trail0
+				trail.Attachment1 = trail1
+				trail.Color = ColorSequence.new(sword.Color)
+				trail.Transparency = NumberSequence.new(0.3, 1)
+				trail.Lifetime = 0.2
+				trail.LightEmission = 1
+				trail.Parent = blade
+			end
 		end
-		return
+		finishParts(tool)
 	end
 
-	-- Schwert aus Bloecken: Griff, Knauf, Parierstange, Klinge und Spitze
-	local model = Instance.new("Model")
-	model.Name = "SwordVisual"
-	local rarity = Config.Rarities[sword.Rarity]
-	local shiny = rarity.Order >= 3
-	local bladeMat = shiny and Enum.Material.Neon or Enum.Material.Metal
-	local function piece(size, offset, color, material, shape)
-		local p = Instance.new("Part")
-		p.Shape = shape or Enum.PartType.Block
-		p.Size = size
-		p.CFrame = grip * offset
-		p.Color = color
-		p.Material = material
-		p.Parent = model
-		local w = Instance.new("WeldConstraint")
-		w.Part0 = hand
-		w.Part1 = p
-		w.Parent = p
-		return p
-	end
-	piece(Vector3.new(0.3, 1.1, 0.3), CFrame.new(0, 0, 0), Color3.fromRGB(60, 40, 25), Enum.Material.Fabric)
-	piece(Vector3.new(0.45, 0.45, 0.45), CFrame.new(0, -0.65, 0), rarity.Color, Enum.Material.Neon, Enum.PartType.Ball)
-	piece(Vector3.new(1.6, 0.25, 0.4), CFrame.new(0, 0.65, 0), Color3.fromRGB(255, 205, 60), Enum.Material.Metal)
-	piece(Vector3.new(0.4, 3.4, 0.12), CFrame.new(0, 2.5, 0), sword.Color, bladeMat)
-	local tip = Instance.new("WedgePart")
-	tip.Size = Vector3.new(0.12, 0.6, 0.2)
-	tip.CFrame = grip * CFrame.new(0, 4.5, 0.1) * CFrame.Angles(0, math.rad(90), 0)
-	tip.Color = sword.Color
-	tip.Material = bladeMat
-	tip.Parent = model
-	local tw = Instance.new("WeldConstraint")
-	tw.Part0 = hand
-	tw.Part1 = tip
-	tw.Parent = tip
-	if shiny then
-		local light = Instance.new("PointLight")
-		light.Color = sword.Color
-		light.Range = 8
-		light.Brightness = 1.5
-		light.Parent = model:FindFirstChildWhichIsA("BasePart")
-	end
-	finishParts(model)
-	model.Parent = char
+	tool.Name = sword.Name
+	tool.ToolTip = sword.Name .. " (" .. Config.FormatNumber(sword.Damage) .. " Schaden)"
+	tool.CanBeDropped = false
+	tool.RequiresHandle = true
+	tool:SetAttribute("GameSword", true)
+
+	local handle = tool:FindFirstChild("Handle")
+	local sound = Instance.new("Sound")
+	sound.Name = "SlashSound"
+	sound.SoundId = "rbxasset://sounds/swordslash.wav"
+	sound.Volume = 0.6
+	sound.Parent = handle
+
+	tool.Activated:Connect(function()
+		if tool.Parent ~= player.Character then
+			return
+		end
+		if swingSword(player) then
+			-- Schwung-Animation (wie beim klassischen Roblox-Schwert)
+			local anim = Instance.new("StringValue")
+			anim.Name = "toolanim"
+			anim.Value = "Slash"
+			anim.Parent = tool
+			sound:Play()
+		end
+	end)
+
+	tool.Parent = backpack or char
+	hum:EquipTool(tool)
 end
 
 -- ============================================================
@@ -2466,7 +3146,7 @@ local function startAbuse(admin)
 	AdminState.EndAt = workspace:GetServerTimeNow() + Config.AdminAbuseDuration
 	AdminState.Boost = math.max(AdminState.Boost, Config.AdminAbuseBoost)
 	broadcastAdminState()
-	RE.BigMessage:FireAllClients("ADMIN ABUSE STARTET JETZT!", admin and admin.Name or "Admin")
+	RE.BigMessage:FireAllClients("ADMIN ABUSE STARTET JETZT!", admin and admin.Name or "Admin", admin and admin.UserId or 0)
 	task.delay(Config.AdminAbuseDuration, function()
 		if AdminState.Active and abuseRound == round then
 			stopAbuse()
@@ -2494,7 +3174,7 @@ AdminActions.Announce = function(admin, seconds)
 	AdminState.Announced = true
 	AdminState.StartAt = workspace:GetServerTimeNow() + seconds
 	broadcastAdminState()
-	RE.BigMessage:FireAllClients("ADMIN ABUSE in " .. seconds .. " Sekunden! Bleibt online!", admin.Name)
+	RE.BigMessage:FireAllClients("ADMIN ABUSE in " .. seconds .. " Sekunden! Bleibt online!", admin.Name, admin.UserId)
 	task.delay(seconds, function()
 		if AdminState.Announced and abuseRound == round then
 			startAbuse(admin)
@@ -2597,11 +3277,12 @@ AdminActions.MegaBoss = function(admin)
 		Reward = base.Reward * 10,
 		Damage = base.Damage,
 		Speed = 6,
-		Size = 26,
+		Size = 30,
+		Look = "Golem",
 		Color = Color3.fromRGB(255, 80, 255),
 	}
 	createMonster(zone.Name, "Admin-Titan", ZoneCenters[zone.Name] + Vector3.new(0, 0, -60), "MegaBoss", info)
-	RE.BigMessage:FireAllClients("ADMIN-TITAN in " .. zone.Name .. "! Alle zusammen angreifen!", admin.Name)
+	RE.BigMessage:FireAllClients("ADMIN-TITAN in " .. zone.Name .. "! Alle zusammen angreifen!", admin.Name, admin.UserId)
 end
 
 AdminActions.GivePet = function(admin, petName)
@@ -2676,7 +3357,7 @@ AdminActions.Message = function(admin, text)
 		return result:GetNonChatStringForBroadcastAsync()
 	end)
 	if ok and filtered then
-		RE.BigMessage:FireAllClients(filtered, admin.Name)
+		RE.BigMessage:FireAllClients(filtered, admin.Name, admin.UserId)
 	else
 		notify(admin, "Nachricht konnte nicht gefiltert werden. Versuch es nochmal.", RED)
 	end
@@ -2739,7 +3420,7 @@ local function onPlayerAdded(player)
 
 	sendData(player)
 	RE.AdminState:FireClient(player, AdminState)
-	notify(player, "Willkommen bei " .. Config.GameName .. "! Klicke auf Kristalle und Monster!", Color3.new(1, 1, 1))
+	notify(player, "Willkommen bei " .. Config.GameName .. "! Klicke oder tippe, um dein Schwert zu schwingen!", Color3.new(1, 1, 1))
 	if isAdmin(player) then
 		notify(player, "Du bist ADMIN! Klicke links auf den ADMIN-Knopf.", Color3.fromRGB(255, 80, 255))
 	end

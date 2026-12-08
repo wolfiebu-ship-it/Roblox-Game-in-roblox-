@@ -317,34 +317,73 @@ end
 R("Notify").OnClientEvent:Connect(showNotify)
 
 -- ============================================================
---  RIESEN-NACHRICHT VOM ADMIN
+--  ADMIN-NACHRICHT: kleines Fenster oben mit Avatar-Bild
+--  (wie bei bekannten Admin-Abuse-Spielen)
 -- ============================================================
+local TOAST_Y = 132
 local bigMsgFrame = new("Frame", {
-	Size = UDim2.new(0, 760, 0, 200),
-	AnchorPoint = Vector2.new(0.5, 0.5),
-	Position = UDim2.new(0.5, 0, 0.42, 0),
-	BackgroundColor3 = Color3.fromRGB(20, 0, 30),
-	BackgroundTransparency = 0.25,
+	Size = UDim2.new(0, 460, 0, 78),
+	AnchorPoint = Vector2.new(0.5, 0),
+	Position = UDim2.new(0.5, 0, 0, -120),
+	BackgroundColor3 = Color3.fromRGB(25, 10, 40),
+	BackgroundTransparency = 0.15,
 	Visible = false,
 	ZIndex = 20,
 	Parent = gui,
-}, { corner(20) })
-local bigMsgStroke = stroke(COLORS.Pink, 5)
+}, { corner(14) })
+local bigMsgStroke = stroke(COLORS.Pink, 3)
 bigMsgStroke.Parent = bigMsgFrame
 scaled(bigMsgFrame)
-local bigMsgFrom = label({ Size = UDim2.new(1, -20, 0, 40), Position = UDim2.new(0, 10, 0, 8), Text = "", ZIndex = 21, MaxText = 30, TextColor3 = COLORS.Pink, Parent = bigMsgFrame })
-local bigMsgText = label({ Size = UDim2.new(1, -30, 1, -56), Position = UDim2.new(0, 15, 0, 48), Text = "", ZIndex = 21, MaxText = 80, TextWrapped = true, Parent = bigMsgFrame })
+local bigMsgAvatar = new("ImageLabel", {
+	Size = UDim2.new(0, 62, 0, 62),
+	Position = UDim2.new(0, 8, 0.5, 0),
+	AnchorPoint = Vector2.new(0, 0.5),
+	BackgroundColor3 = Color3.fromRGB(60, 40, 90),
+	Image = "",
+	ZIndex = 21,
+	Parent = bigMsgFrame,
+}, { corner(31) })
+local avatarStroke = stroke(COLORS.Pink, 2)
+avatarStroke.Parent = bigMsgAvatar
+local bigMsgFrom = label({ Size = UDim2.new(1, -90, 0, 24), Position = UDim2.new(0, 80, 0, 6), Text = "", ZIndex = 21, MaxText = 20, TextColor3 = COLORS.Pink, TextXAlignment = Enum.TextXAlignment.Left, Parent = bigMsgFrame })
+local bigMsgText = label({ Size = UDim2.new(1, -90, 0, 42), Position = UDim2.new(0, 80, 0, 30), Text = "", ZIndex = 21, MaxText = 19, TextWrapped = true, TextXAlignment = Enum.TextXAlignment.Left, TextYAlignment = Enum.TextYAlignment.Top, Parent = bigMsgFrame })
 local bigMsgId = 0
+local avatarCache = {}
 
-R("BigMessage").OnClientEvent:Connect(function(text, fromName)
+R("BigMessage").OnClientEvent:Connect(function(text, fromName, userId)
 	bigMsgId = bigMsgId + 1
 	local myId = bigMsgId
-	bigMsgFrom.Text = "ADMIN " .. tostring(fromName) .. ":"
-	bigMsgText.Text = text
+	bigMsgFrom.Text = "ADMIN " .. tostring(fromName)
+	bigMsgText.Text = tostring(text)
+	bigMsgAvatar.Image = ""
+	userId = tonumber(userId) or 0
+	if userId > 0 then
+		task.spawn(function()
+			local image = avatarCache[userId]
+			if not image then
+				local ok, result = pcall(function()
+					return Players:GetUserThumbnailAsync(userId, Enum.ThumbnailType.HeadShot, Enum.ThumbnailSize.Size150x150)
+				end)
+				if ok then
+					image = result
+					avatarCache[userId] = result
+				end
+			end
+			if image and bigMsgId == myId then
+				bigMsgAvatar.Image = image
+			end
+		end)
+	end
 	bigMsgFrame.Visible = true
-	bigMsgFrame.Size = UDim2.new(0, 100, 0, 40)
-	TweenService:Create(bigMsgFrame, TweenInfo.new(0.35, Enum.EasingStyle.Back), { Size = UDim2.new(0, 760, 0, 200) }):Play()
-	task.delay(6, function()
+	bigMsgFrame.Position = UDim2.new(0.5, 0, 0, -120)
+	TweenService:Create(bigMsgFrame, TweenInfo.new(0.4, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Position = UDim2.new(0.5, 0, 0, TOAST_Y) }):Play()
+	task.delay(7, function()
+		if bigMsgId ~= myId then
+			return
+		end
+		local tween = TweenService:Create(bigMsgFrame, TweenInfo.new(0.35, Enum.EasingStyle.Quad, Enum.EasingDirection.In), { Position = UDim2.new(0.5, 0, 0, -120) })
+		tween:Play()
+		tween.Completed:Wait()
 		if bigMsgId == myId then
 			bigMsgFrame.Visible = false
 		end
@@ -584,6 +623,27 @@ R("HitEffect").OnClientEvent:Connect(function(position, amount, big)
 	TweenService:Create(anchor, TweenInfo.new(1.2), { Position = anchor.Position + Vector3.new(0, 6, 0) }):Play()
 	TweenService:Create(l, TweenInfo.new(1.2), { TextTransparency = 1, TextStrokeTransparency = 1 }):Play()
 	task.delay(1.3, function()
+		anchor:Destroy()
+	end)
+end)
+
+-- Schadens-Zahl ueber dem getroffenen Monster
+R("DamagePop").OnClientEvent:Connect(function(position, amount)
+	local anchor = new("Part", {
+		Anchored = true,
+		CanCollide = false,
+		CanQuery = false,
+		CanTouch = false,
+		Transparency = 1,
+		Size = Vector3.new(1, 1, 1),
+		Position = position + Vector3.new(math.random(-20, 20) / 10, 1, math.random(-20, 20) / 10),
+		Parent = workspace,
+	})
+	local bb = new("BillboardGui", { Size = UDim2.new(0, 110, 0, 36), AlwaysOnTop = true, Parent = anchor })
+	local l = label({ Size = UDim2.new(1, 0, 1, 0), Text = "-" .. Config.FormatNumber(amount), TextColor3 = Color3.fromRGB(255, 230, 90), TextStrokeTransparency = 0, MaxText = 30, Parent = bb })
+	TweenService:Create(anchor, TweenInfo.new(0.7), { Position = anchor.Position + Vector3.new(0, 4, 0) }):Play()
+	TweenService:Create(l, TweenInfo.new(0.7), { TextTransparency = 1, TextStrokeTransparency = 1 }):Play()
+	task.delay(0.8, function()
 		anchor:Destroy()
 	end)
 end)
@@ -1197,12 +1257,12 @@ RunService.RenderStepped:Connect(function()
 	end
 	if bigMsgFrame.Visible then
 		bigMsgStroke.Color = rainbow
-		bigMsgText.TextColor3 = Color3.new(1, 1, 1):Lerp(rainbow, 0.5)
+		avatarStroke.Color = rainbow
 	end
 end)
 
 -- ============================================================
---  ANGREIFEN (Klicken / Tippen / Auto)
+--  ANGREIFEN (Schwert schwingen / Auto)
 -- ============================================================
 local function getRoot()
 	local char = player.Character
@@ -1220,43 +1280,16 @@ local function findTarget(part)
 	return nil
 end
 
--- kleine Schwung-Animation fuer das Schwert (nur Optik)
-local function swingEffect()
-	local char = player.Character
-	local sword = char and char:FindFirstChild("SwordVisual")
-	if not sword then
-		return
-	end
-	for _, p in ipairs(sword:GetChildren()) do
-		if p:IsA("BasePart") then
-			local old = p.Transparency
-			p.Transparency = 0.5
-			task.delay(0.08, function()
-				if p.Parent then
-					p.Transparency = old
-				end
-			end)
-		end
-	end
-end
-
 local function tryAttack(model)
 	if model and model.Parent == TargetFolder then
 		R("Attack"):FireServer(model)
-		swingEffect()
 		return true
 	end
 	return false
 end
 
-UserInputService.InputBegan:Connect(function(input, gameProcessed)
-	if gameProcessed then
-		return
-	end
-	if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-		tryAttack(findTarget(mouse.Target))
-	end
-end)
+-- Schlagen geht mit dem Schwert-Werkzeug: klicken oder tippen schwingt es
+-- (das macht Roblox selbst ueber das Tool, der Server prueft die Treffer)
 
 -- Auto: greift das naechste Ziel in der Naehe an
 task.spawn(function()

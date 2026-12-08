@@ -26,7 +26,8 @@ Config.AdminAbuseBoost = 3        -- waehrend Admin Abuse: x3 Kristalle fuer all
 Config.StartCrystals = 0
 
 -- Kampf / Abbauen
-Config.HitRange = 22           -- wie nah man am Ziel sein muss (Studs)
+Config.HitRange = 12           -- Reichweite vom Schwert (Studs, plus Groesse vom Monster)
+Config.SwingCooldown = 0.45    -- Pause zwischen zwei Schwert-Schlaegen
 Config.HitCooldown = 0.3       -- Sekunden zwischen zwei Schlaegen
 Config.PetHitInterval = 1      -- Pets greifen jede Sekunde an
 Config.PetRange = 40           -- Pets suchen Ziele in diesem Umkreis
@@ -114,22 +115,22 @@ Config.Crystals = {
 --  Drops = Schwert-Beute mit Chance in %
 -- ============================================================
 Config.Monsters = {
-	Schleim    = { HP = 8,     Reward = 4,    Damage = 4,  Speed = 8,  Size = 3,   Color = Color3.fromRGB(90, 220, 90),   Drops = { { Sword = "Steinschwert", Chance = 3 } } },
-	Pilzling   = { HP = 20,    Reward = 9,    Damage = 6,  Speed = 9,  Size = 3.5, Color = Color3.fromRGB(220, 80, 80),   Drops = { { Sword = "Steinschwert", Chance = 5 } } },
-	Skorpion   = { HP = 120,   Reward = 45,   Damage = 10, Speed = 12, Size = 4,   Color = Color3.fromRGB(210, 170, 80),  Drops = { { Sword = "Kaktusklinge", Chance = 3 } } },
-	Mumie      = { HP = 250,   Reward = 90,   Damage = 14, Speed = 8,  Size = 4.5, Color = Color3.fromRGB(235, 225, 190), Drops = { { Sword = "Kaktusklinge", Chance = 5 } } },
-	Schneemann = { HP = 1000,  Reward = 350,  Damage = 18, Speed = 9,  Size = 5,   Color = Color3.fromRGB(245, 250, 255), Drops = { { Sword = "Eiszapfen", Chance = 2 } } },
-	Eisgolem   = { HP = 2200,  Reward = 700,  Damage = 24, Speed = 7,  Size = 6,   Color = Color3.fromRGB(120, 190, 255), Drops = { { Sword = "Eiszapfen", Chance = 4 } } },
-	Feuergeist = { HP = 8000,  Reward = 2600, Damage = 28, Speed = 14, Size = 4.5, Color = Color3.fromRGB(255, 130, 30),  Drops = { { Sword = "Lavaklinge", Chance = 1.5 } } },
-	Lavagolem  = { HP = 18000, Reward = 6000, Damage = 35, Speed = 7,  Size = 7,   Color = Color3.fromRGB(150, 40, 20),   Drops = { { Sword = "Lavaklinge", Chance = 3 } } },
+	Schleim    = { Look = "Blob",  HP = 8,     Reward = 4,    Damage = 4,  Speed = 8,  Size = 6,   Color = Color3.fromRGB(90, 220, 90),   Drops = { { Sword = "Steinschwert", Chance = 3 } } },
+	Pilzling   = { Look = "Pilz",  HP = 20,    Reward = 9,    Damage = 6,  Speed = 9,  Size = 7,   Color = Color3.fromRGB(220, 80, 80),   Drops = { { Sword = "Steinschwert", Chance = 5 } } },
+	Skorpion   = { Look = "Skorpion", HP = 120,   Reward = 45,   Damage = 10, Speed = 12, Size = 7,   Color = Color3.fromRGB(210, 170, 80),  Drops = { { Sword = "Kaktusklinge", Chance = 3 } } },
+	Mumie      = { Look = "Golem", HP = 250,   Reward = 90,   Damage = 14, Speed = 8,  Size = 8,   Color = Color3.fromRGB(235, 225, 190), Drops = { { Sword = "Kaktusklinge", Chance = 5 } } },
+	Schneemann = { Look = "Schneemann", HP = 1000,  Reward = 350,  Damage = 18, Speed = 9,  Size = 9,   Color = Color3.fromRGB(245, 250, 255), Drops = { { Sword = "Eiszapfen", Chance = 2 } } },
+	Eisgolem   = { Look = "Golem", HP = 2200,  Reward = 700,  Damage = 24, Speed = 7,  Size = 11,  Color = Color3.fromRGB(120, 190, 255), Drops = { { Sword = "Eiszapfen", Chance = 4 } } },
+	Feuergeist = { Look = "Geist", HP = 8000,  Reward = 2600, Damage = 28, Speed = 14, Size = 8,   Color = Color3.fromRGB(255, 130, 30),  Drops = { { Sword = "Lavaklinge", Chance = 1.5 } } },
+	Lavagolem  = { Look = "Golem", HP = 18000, Reward = 6000, Damage = 35, Speed = 7,  Size = 13,  Color = Color3.fromRGB(150, 40, 20),   Drops = { { Sword = "Lavaklinge", Chance = 3 } } },
 }
 
 -- Bosse: Jeder, der mitkaempft, bekommt die Belohnung + eine Boss-Truhe (Pet)!
 Config.Bosses = {
-	Koenigsschleim = { HP = 400,    Reward = 600,    Damage = 15, Speed = 7, Size = 12, Color = Color3.fromRGB(40, 255, 40),   Drops = { { Sword = "Kaktusklinge", Chance = 25 } } },
-	Pharao         = { HP = 6000,   Reward = 8000,   Damage = 25, Speed = 7, Size = 12, Color = Color3.fromRGB(255, 215, 0),   Drops = { { Sword = "Eiszapfen", Chance = 15 } } },
-	Frostkoenig    = { HP = 50000,  Reward = 70000,  Damage = 35, Speed = 7, Size = 14, Color = Color3.fromRGB(100, 220, 255), Drops = { { Sword = "Lavaklinge", Chance = 10 } } },
-	Vulkandrache   = { HP = 400000, Reward = 600000, Damage = 50, Speed = 8, Size = 16, Color = Color3.fromRGB(200, 30, 30),   Drops = { { Sword = "Drachenklinge", Chance = 5 } } },
+	Koenigsschleim = { Look = "Blob",   HP = 400,    Reward = 600,    Damage = 15, Speed = 7, Size = 18, Color = Color3.fromRGB(40, 255, 40),   Drops = { { Sword = "Kaktusklinge", Chance = 25 } } },
+	Pharao         = { Look = "Golem",  HP = 6000,   Reward = 8000,   Damage = 25, Speed = 7, Size = 20, Color = Color3.fromRGB(255, 215, 0),   Drops = { { Sword = "Eiszapfen", Chance = 15 } } },
+	Frostkoenig    = { Look = "Beast",  HP = 50000,  Reward = 70000,  Damage = 35, Speed = 7, Size = 22, Color = Color3.fromRGB(100, 220, 255), Drops = { { Sword = "Lavaklinge", Chance = 10 } } },
+	Vulkandrache   = { Look = "Drache", HP = 400000, Reward = 600000, Damage = 50, Speed = 8, Size = 24, Color = Color3.fromRGB(200, 30, 30),   Drops = { { Sword = "Drachenklinge", Chance = 5 } } },
 }
 
 -- ============================================================
@@ -224,6 +225,37 @@ Config.Eggs = {
 Config.AdminPets = {
 	{ Name = "Regenbogen-Einhorn", Rarity = "Admin", Power = 5000 },
 	{ Name = "Admin-Drache",       Rarity = "Admin", Power = 100000 },
+}
+
+-- ============================================================
+--  AUSSEHEN DER PETS (damit sie wie echte Tiere aussehen)
+--  Shape: Quad (4 Beine), Bird (Vogel), Golem, Geist, Dragon, Bug, Seal
+--  Extras: Horn, Antlers, Hump, Ears ("Spitz", "Rund", "Lang", "Klein"),
+--          Mane (Regenbogen = true), Beak, Tail ("Lang", "Buschig", "Kurz"), Wings, Glow
+-- ============================================================
+Config.PetLooks = {
+	Hund            = { Shape = "Quad",  Ears = "Lang",  Tail = "Kurz",    Snout = true, Color = Color3.fromRGB(190, 130, 70) },
+	Katze           = { Shape = "Quad",  Ears = "Spitz", Tail = "Lang",    Color = Color3.fromRGB(150, 150, 160), Whiskers = true },
+	Fuchs           = { Shape = "Quad",  Ears = "Spitz", Tail = "Buschig", Snout = true, Color = Color3.fromRGB(235, 120, 40), TailTip = Color3.fromRGB(255, 255, 255) },
+	Hirsch          = { Shape = "Quad",  Ears = "Klein", Tail = "Kurz",    Antlers = true, Tall = true, Color = Color3.fromRGB(160, 100, 55) },
+	Waldgeist       = { Shape = "Geist", Antlers = true, Glow = true,      Color = Color3.fromRGB(120, 255, 160) },
+	Kamel           = { Shape = "Quad",  Ears = "Klein", Tail = "Kurz",    Hump = true, Tall = true, Color = Color3.fromRGB(210, 170, 110) },
+	Echse           = { Shape = "Quad",  Tail = "Lang",  Low = true,       Color = Color3.fromRGB(110, 190, 80) },
+	Wuestenfuchs    = { Shape = "Quad",  Ears = "Gross", Tail = "Buschig", Snout = true, Color = Color3.fromRGB(240, 210, 150) },
+	Sphinx          = { Shape = "Quad",  Ears = "Klein", Tail = "Lang",    Mane = true, Crown = true, Color = Color3.fromRGB(230, 190, 90) },
+	Sonnenvogel     = { Shape = "Bird",  Wings = true,   Beak = true,      Glow = true, Color = Color3.fromRGB(255, 200, 40) },
+	Pinguin         = { Shape = "Bird",  Beak = true,    Upright = true,   Color = Color3.fromRGB(40, 40, 50), Belly = Color3.fromRGB(255, 255, 255) },
+	Robbe           = { Shape = "Seal",  Whiskers = true, Color = Color3.fromRGB(150, 160, 175) },
+	Eisbaer         = { Shape = "Quad",  Ears = "Rund",  Tail = "Kurz",    Snout = true, Big = true, Color = Color3.fromRGB(245, 248, 255) },
+	Yeti            = { Shape = "Golem", Horn = true,    Color = Color3.fromRGB(230, 240, 255) },
+	Frostphoenix    = { Shape = "Bird",  Wings = true,   Beak = true,      Glow = true, Color = Color3.fromRGB(120, 210, 255) },
+	Feuersalamander = { Shape = "Quad",  Tail = "Lang",  Low = true,       Spots = true, Color = Color3.fromRGB(255, 120, 30) },
+	Magmakaefer     = { Shape = "Bug",   Glow = true,    Color = Color3.fromRGB(200, 60, 20) },
+	Hoellenhund     = { Shape = "Quad",  Ears = "Spitz", Tail = "Lang",    Snout = true, Horn = true, Glow = true, Color = Color3.fromRGB(60, 30, 30) },
+	Lavadrache      = { Shape = "Dragon", Wings = true,  Horn = true,      Glow = true, Color = Color3.fromRGB(230, 70, 20) },
+	["Ur-Drache"]   = { Shape = "Dragon", Wings = true,  Horn = true,      Glow = true, Big = true, Color = Color3.fromRGB(120, 40, 200) },
+	["Regenbogen-Einhorn"] = { Shape = "Quad", Ears = "Spitz", Tail = "Lang", Horn = true, Mane = true, Rainbow = true, Tall = true, Color = Color3.fromRGB(255, 255, 255) },
+	["Admin-Drache"] = { Shape = "Dragon", Wings = true, Horn = true, Glow = true, Big = true, Color = Color3.fromRGB(255, 60, 200) },
 }
 
 -- Grosse Zahlen schoen anzeigen (1500 -> 1.5K)
