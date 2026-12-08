@@ -111,21 +111,53 @@ local gui = new("ScreenGui", {
 	Parent = player:WaitForChild("PlayerGui"),
 })
 
+-- ============================================================
+--  HANDYFREUNDLICH: alle Fenster werden automatisch kleiner,
+--  wenn der Bildschirm klein ist (Handy, Tablet).
+-- ============================================================
+local UIScaleValue = 1
+local scaleObjects = {}
+local onScaleChanged = {}
+
+local function scaled(guiObject)
+	local s = new("UIScale", { Scale = UIScaleValue, Parent = guiObject })
+	table.insert(scaleObjects, s)
+	return guiObject
+end
+
+local function updateScale()
+	local camera = workspace.CurrentCamera
+	if not camera then
+		return
+	end
+	local vp = camera.ViewportSize
+	UIScaleValue = math.clamp(math.min(vp.X / 1000, vp.Y / 640), 0.45, 1)
+	for _, s in ipairs(scaleObjects) do
+		s.Scale = UIScaleValue
+	end
+	for _, fn in ipairs(onScaleChanged) do
+		fn(UIScaleValue)
+	end
+end
+
 -- Kristall-Anzeige oben
 local topBar = new("Frame", {
 	Size = UDim2.new(0, 360, 0, 70),
-	Position = UDim2.new(0.5, -180, 0, 8),
+	AnchorPoint = Vector2.new(0.5, 0),
+	Position = UDim2.new(0.5, 0, 0, 8),
 	BackgroundColor3 = COLORS.Panel,
 	BackgroundTransparency = 0.1,
 	Parent = gui,
 }, { corner(14), stroke(Color3.fromRGB(120, 220, 255), 3) })
+scaled(topBar)
 local crystalLabel = label({ Size = UDim2.new(1, -10, 0, 40), Position = UDim2.new(0, 5, 0, 2), Text = "Kristalle: 0", TextColor3 = Color3.fromRGB(150, 230, 255), MaxText = 34, Parent = topBar })
 local bonusLabel = label({ Size = UDim2.new(1, -10, 0, 22), Position = UDim2.new(0, 5, 0, 44), Text = "", TextColor3 = Color3.fromRGB(220, 220, 220), MaxText = 16, Parent = topBar })
 
 -- Admin-Abuse-Banner
 local abuseBanner = label({
 	Size = UDim2.new(0, 520, 0, 44),
-	Position = UDim2.new(0.5, -260, 0, 84),
+	AnchorPoint = Vector2.new(0.5, 0),
+	Position = UDim2.new(0.5, 0, 0, 84),
 	BackgroundTransparency = 0.15,
 	BackgroundColor3 = Color3.fromRGB(40, 0, 50),
 	Text = "",
@@ -136,6 +168,10 @@ local abuseBanner = label({
 corner(12).Parent = abuseBanner
 local bannerStroke = stroke(COLORS.Pink, 3)
 bannerStroke.Parent = abuseBanner
+scaled(abuseBanner)
+table.insert(onScaleChanged, function(s)
+	abuseBanner.Position = UDim2.new(0.5, 0, 0, 8 + 76 * s)
+end)
 
 -- Party-Anzeige
 local partyLabel = label({
@@ -149,23 +185,28 @@ local partyLabel = label({
 	TextWrapped = true,
 	Parent = gui,
 })
+scaled(partyLabel)
 
--- Menue links
+-- Menue links (2 Spalten, damit es auf dem Handy nicht ueber den Joystick geht)
 local menu = new("Frame", {
-	Size = UDim2.new(0, 130, 0, 500),
-	Position = UDim2.new(0, 10, 0.5, -220),
+	Size = UDim2.new(0, 272, 0, 210),
+	AnchorPoint = Vector2.new(0, 0.5),
+	Position = UDim2.new(0, 10, 0.5, -20),
 	BackgroundTransparency = 1,
 	Parent = gui,
-}, { new("UIListLayout", { Padding = UDim.new(0, 6), SortOrder = Enum.SortOrder.LayoutOrder }) })
+}, { new("UIGridLayout", { CellSize = UDim2.new(0, 130, 0, 46), CellPadding = UDim2.new(0, 6, 0, 6), SortOrder = Enum.SortOrder.LayoutOrder }) })
+scaled(menu)
 
 -- Hauptfenster
 local panel = new("Frame", {
 	Size = UDim2.new(0, 580, 0, 420),
-	Position = UDim2.new(0.5, -290, 0.5, -200),
+	AnchorPoint = Vector2.new(0.5, 0.5),
+	Position = UDim2.new(0.5, 0, 0.5, 0),
 	BackgroundColor3 = COLORS.Panel,
 	Visible = false,
 	Parent = gui,
 }, { corner(16), stroke(Color3.fromRGB(120, 220, 255), 3) })
+scaled(panel)
 
 local panelTitle = label({ Size = UDim2.new(1, -70, 0, 44), Position = UDim2.new(0, 16, 0, 6), Text = "", TextXAlignment = Enum.TextXAlignment.Left, MaxText = 32, Parent = panel })
 button({ Size = UDim2.new(0, 40, 0, 40), Position = UDim2.new(1, -50, 0, 8), Text = "X", BackgroundColor3 = COLORS.Red, Parent = panel }, function()
@@ -242,10 +283,15 @@ end
 -- ============================================================
 local notifyHolder = new("Frame", {
 	Size = UDim2.new(0, 440, 0, 300),
-	Position = UDim2.new(0.5, -220, 0, 134),
+	AnchorPoint = Vector2.new(0.5, 0),
+	Position = UDim2.new(0.5, 0, 0, 134),
 	BackgroundTransparency = 1,
 	Parent = gui,
 }, { new("UIListLayout", { Padding = UDim.new(0, 4), SortOrder = Enum.SortOrder.LayoutOrder, HorizontalAlignment = Enum.HorizontalAlignment.Center }) })
+scaled(notifyHolder)
+table.insert(onScaleChanged, function(s)
+	notifyHolder.Position = UDim2.new(0.5, 0, 0, 8 + 126 * s)
+end)
 
 local notifyCount = 0
 local function showNotify(text, color)
@@ -274,8 +320,9 @@ R("Notify").OnClientEvent:Connect(showNotify)
 --  RIESEN-NACHRICHT VOM ADMIN
 -- ============================================================
 local bigMsgFrame = new("Frame", {
-	Size = UDim2.new(0.8, 0, 0, 200),
-	Position = UDim2.new(0.1, 0, 0.3, 0),
+	Size = UDim2.new(0, 760, 0, 200),
+	AnchorPoint = Vector2.new(0.5, 0.5),
+	Position = UDim2.new(0.5, 0, 0.42, 0),
 	BackgroundColor3 = Color3.fromRGB(20, 0, 30),
 	BackgroundTransparency = 0.25,
 	Visible = false,
@@ -284,6 +331,7 @@ local bigMsgFrame = new("Frame", {
 }, { corner(20) })
 local bigMsgStroke = stroke(COLORS.Pink, 5)
 bigMsgStroke.Parent = bigMsgFrame
+scaled(bigMsgFrame)
 local bigMsgFrom = label({ Size = UDim2.new(1, -20, 0, 40), Position = UDim2.new(0, 10, 0, 8), Text = "", ZIndex = 21, MaxText = 30, TextColor3 = COLORS.Pink, Parent = bigMsgFrame })
 local bigMsgText = label({ Size = UDim2.new(1, -30, 1, -56), Position = UDim2.new(0, 15, 0, 48), Text = "", ZIndex = 21, MaxText = 80, TextWrapped = true, Parent = bigMsgFrame })
 local bigMsgId = 0
@@ -294,9 +342,8 @@ R("BigMessage").OnClientEvent:Connect(function(text, fromName)
 	bigMsgFrom.Text = "ADMIN " .. tostring(fromName) .. ":"
 	bigMsgText.Text = text
 	bigMsgFrame.Visible = true
-	bigMsgFrame.Size = UDim2.new(0.1, 0, 0, 40)
-	bigMsgFrame.Position = UDim2.new(0.45, 0, 0.4, 0)
-	TweenService:Create(bigMsgFrame, TweenInfo.new(0.35, Enum.EasingStyle.Back), { Size = UDim2.new(0.8, 0, 0, 200), Position = UDim2.new(0.1, 0, 0.3, 0) }):Play()
+	bigMsgFrame.Size = UDim2.new(0, 100, 0, 40)
+	TweenService:Create(bigMsgFrame, TweenInfo.new(0.35, Enum.EasingStyle.Back), { Size = UDim2.new(0, 760, 0, 200) }):Play()
 	task.delay(6, function()
 		if bigMsgId == myId then
 			bigMsgFrame.Visible = false
@@ -311,14 +358,17 @@ local popupQueue = {}
 local popupOpen = false
 local currentPopup = nil
 
+-- unten in der Mitte (nicht ueber dem Joystick oder Sprung-Knopf am Handy)
 local popup = new("Frame", {
 	Size = UDim2.new(0, 360, 0, 150),
-	Position = UDim2.new(1, -380, 1, -170),
+	AnchorPoint = Vector2.new(0.5, 1),
+	Position = UDim2.new(0.5, 0, 1, -16),
 	BackgroundColor3 = COLORS.Panel,
 	Visible = false,
 	ZIndex = 8,
 	Parent = gui,
 }, { corner(14), stroke(COLORS.Yellow, 3) })
+scaled(popup)
 local popupText = label({ Size = UDim2.new(1, -20, 0, 80), Position = UDim2.new(0, 10, 0, 8), Text = "", TextWrapped = true, MaxText = 24, ZIndex = 9, Parent = popup })
 
 local function showNextPopup()
@@ -370,12 +420,14 @@ end)
 -- ============================================================
 local hatchFrame = new("Frame", {
 	Size = UDim2.new(0, 340, 0, 290),
-	Position = UDim2.new(0.5, -170, 0.5, -145),
+	AnchorPoint = Vector2.new(0.5, 0.5),
+	Position = UDim2.new(0.5, 0, 0.5, 0),
 	BackgroundColor3 = COLORS.Panel,
 	Visible = false,
 	ZIndex = 10,
 	Parent = gui,
 }, { corner(20), stroke(COLORS.White, 4) })
+scaled(hatchFrame)
 local hatchSource = label({ Size = UDim2.new(1, -20, 0, 28), Position = UDim2.new(0, 10, 0, 6), Text = "", ZIndex = 11, MaxText = 22, TextColor3 = COLORS.Yellow, Parent = hatchFrame })
 local hatchEgg = new("Frame", {
 	Size = UDim2.new(0, 110, 0, 140),
@@ -819,12 +871,14 @@ end)
 -- ============================================================
 local tradeFrame = new("Frame", {
 	Size = UDim2.new(0, 640, 0, 430),
-	Position = UDim2.new(0.5, -320, 0.5, -205),
+	AnchorPoint = Vector2.new(0.5, 0.5),
+	Position = UDim2.new(0.5, 0, 0.5, 0),
 	BackgroundColor3 = COLORS.Panel,
 	Visible = false,
 	ZIndex = 5,
 	Parent = gui,
 }, { corner(16), stroke(Color3.fromRGB(180, 110, 255), 3) })
+scaled(tradeFrame)
 
 local tradeTitle = label({ Size = UDim2.new(1, -20, 0, 40), Position = UDim2.new(0, 10, 0, 6), Text = "Trade", ZIndex = 6, MaxText = 30, Parent = tradeFrame })
 
@@ -1138,5 +1192,16 @@ task.spawn(function()
 		end
 	end
 end)
+
+-- Groesse an den Bildschirm anpassen (auch wenn man das Handy dreht)
+local function watchCamera()
+	local camera = workspace.CurrentCamera
+	if camera then
+		camera:GetPropertyChangedSignal("ViewportSize"):Connect(updateScale)
+	end
+	updateScale()
+end
+workspace:GetPropertyChangedSignal("CurrentCamera"):Connect(watchCamera)
+watchCamera()
 
 print("Client geladen!")
