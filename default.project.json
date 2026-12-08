@@ -1,0 +1,23 @@
+{
+  "name": "PetExpeditionSimulator",
+  "tree": {
+    "$className": "DataModel",
+    "ReplicatedStorage": {
+      "Config": {
+        "$path": "src/ReplicatedStorage/Config.lua"
+      }
+    },
+    "ServerScriptService": {
+      "GameServer": {
+        "$path": "src/ServerScriptService/GameServer.server.lua"
+      }
+    },
+    "StarterPlayer": {
+      "StarterPlayerScripts": {
+        "GameClient": {
+          "$path": "src/StarterPlayerScripts/GameClient.client.lua"
+        }
+      }
+    }
+  }
+}
