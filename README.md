@@ -45,7 +45,19 @@ Als Admin siehst du links einen pinken **ADMIN**-Knopf. Im Admin-Menü kannst du
 
 ---
 
-## 🛠️ So kommt das Spiel in Roblox (Schritt für Schritt)
+## ⚡ DER EINFACHSTE WEG: nur 1x kopieren!
+
+1. Roblox Studio öffnen: **New → Baseplate**
+2. Oben auf **View** klicken und dann auf **Command Bar**. Unten erscheint eine lange Eingabe-Leiste.
+3. Hier auf GitHub die Datei **`INSTALLER.lua`** öffnen und oben rechts auf den 📋 **Kopieren**-Knopf klicken.
+4. In Roblox Studio unten in die **Command Bar** klicken, mit **Strg + V** einfügen und **Enter** drücken.
+5. Im Output erscheint **„FERTIG!“**. Jetzt auf **▶ Play** klicken! 🎉
+
+Das Installations-Skript legt alle 3 Skripte automatisch an. (Die Anleitung unten ist nur für Profis, die es per Hand machen wollen.)
+
+---
+
+## 🛠️ Per Hand einfügen (Schritt für Schritt)
 
 ### 1. Roblox Studio öffnen
 - Lade **Roblox Studio** herunter (kostenlos): https://create.roblox.com/
