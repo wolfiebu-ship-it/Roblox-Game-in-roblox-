@@ -134,7 +134,9 @@ local AdminState = {
 }
 
 local function isAdmin(player)
-	if RunService:IsStudio() then
+	-- In Roblox Studio: nur du (bzw. "Player1" beim Test mit mehreren Spielern)
+	-- ist Admin. "Player2", "Player3" ... sind normale Spieler.
+	if RunService:IsStudio() and (player.UserId > 0 or player.UserId == -1) then
 		return true
 	end
 	if game.CreatorType == Enum.CreatorType.User and player.UserId == game.CreatorId then
